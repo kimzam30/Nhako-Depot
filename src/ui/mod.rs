@@ -287,6 +287,31 @@ pub fn activate(app: &adw::Application) {
     let nav = adw::NavigationView::new();
     toasts.set_child(Some(&nav));
     win.set_content(Some(&toasts));
+    // closing (the window's X, Ctrl+Q) while a package manager is working could leave it half done
+    win.connect_close_request(|w| {
+        if !operation::busy() {
+            return glib::Propagation::Proceed;
+        }
+        let ask = adw::AlertDialog::new(
+            Some("Depot is still working"),
+            Some(
+                "An install, update or removal is still running. Closing Depot now could stop it halfway \
+                 and leave an app broken. Wait until it says it's done.",
+            ),
+        );
+        ask.add_responses(&[("keep", "Keep Depot Open"), ("close", "Close Anyway")]);
+        ask.set_response_appearance("close", adw::ResponseAppearance::Destructive);
+        ask.set_default_response(Some("keep"));
+        ask.set_close_response("keep");
+        let win = w.clone();
+        ask.connect_response(None, move |_, r| {
+            if r == "close" {
+                win.destroy();
+            }
+        });
+        ask.present(Some(w));
+        glib::Propagation::Stop
+    });
 
     // ---- sidebar
     let split = adw::OverlaySplitView::builder().sidebar_width_fraction(0.22).min_sidebar_width(210.0).build();
@@ -899,6 +924,11 @@ pub fn reload(st: &Rc<State>) {
                      please report it: the guide's \"Reporting a problem\" section says how.",
                 ));
                 st.stack.set_visible_child_name("failed");
+                // an update check waiting for this scan runs now, against what was read before,
+                // instead of leaving the Updates page on "Checking…" for good
+                if let Some(refresh) = st.updates.take_queued() {
+                    updates::check(&st, refresh);
+                }
             }
         }
     });

@@ -457,7 +457,18 @@ async fn trash_manual(p: &Package, with_data: bool) -> Outcome {
     };
     let mut errors = Vec::new();
     for (t, ok) in &checked {
-        if !ok {
+        // checked again right before it goes, so a folder swapped for a link since the first
+        // check can't send something else to the Trash
+        let again = {
+            let t = t.clone();
+            gio::spawn_blocking(move || {
+                let h = home();
+                removal::safe_target(&t, &h, &manual::app_roots(&h))
+            })
+            .await
+            .unwrap_or(false)
+        };
+        if !ok || !again {
             errors.push(format!("Refused to touch {}", t.display()));
             continue;
         }
@@ -487,6 +498,21 @@ fn args(v: &[&str]) -> Vec<String> {
 /// which those are, and asks for the password for the system-wide installation.
 fn unused_runtimes_cmd(system: bool) -> Vec<String> {
     args(&["flatpak", "uninstall", "--unused", "-y", "--noninteractive", if system { "--system" } else { "--user" }])
+}
+
+/// Removes exactly `refs` (`id/arch/branch`) from one installation, as runtimes.
+fn runtime_uninstall_cmd(system: bool, refs: &[&str]) -> Vec<String> {
+    let mut cmd = args(&[
+        "flatpak",
+        "uninstall",
+        "--runtime",
+        "-y",
+        "--noninteractive",
+        if system { "--system" } else { "--user" },
+    ]);
+    cmd.push("--".into());
+    cmd.extend(refs.iter().map(|r| r.to_string()));
+    cmd
 }
 
 /// A developer tool's own uninstall command, and whether it takes only one package per call.
@@ -531,7 +557,9 @@ fn steps(pkgs: &[Package], plan: &RemovePlan, c: &Choices) -> Vec<Step<How>> {
             packagekit()
         } else {
             match kind {
-                Kind::Deb => How::Command { cmd: removal::apt_command(&ids, purge(kind), &orphans), root: true },
+                Kind::Deb => {
+                    How::Command { cmd: removal::apt_command(&ids, purge(kind), &plan.deps, &orphans), root: true }
+                }
                 Kind::Pacman => {
                     How::Command { cmd: removal::pacman_command(&ids, purge(kind), &plan.deps, &orphans), root: true }
                 }
@@ -711,7 +739,10 @@ fn run_clean_up(st: &Rc<State>, runtimes: Rc<Vec<Package>>) {
             steps,
             |_| "Removed",
             async |step: &Step<bool>| {
-                operation::command(&op, &unused_runtimes_cmd(step.work), false, "Removing unused runtimes…").await
+                // exactly the runtimes the user was shown, not whatever Flatpak counts as unused now
+                let refs: Vec<&str> = step.items.iter().map(|&i| runtimes[i].id.as_str()).collect();
+                operation::command(&op, &runtime_uninstall_cmd(step.work, &refs), false, "Removing unused runtimes…")
+                    .await
             },
         )
         .await;
@@ -810,6 +841,16 @@ fn result(pkgs: &[Package], removed: &[bool], failures: &[(Vec<usize>, Outcome)]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_clean_up_names_exactly_the_listed_refs() {
+        let cmd = runtime_uninstall_cmd(true, &["org.gnome.Platform/x86_64/48"]);
+        assert_eq!(
+            cmd.join(" "),
+            "flatpak uninstall --runtime -y --noninteractive --system -- org.gnome.Platform/x86_64/48"
+        );
+        assert!(!cmd.iter().any(|a| a == "--unused"));
+    }
 
     fn pkg(kind: Kind, id: &str) -> Package {
         let mut p = Package::new(kind, id);

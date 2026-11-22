@@ -39,9 +39,21 @@ pub struct Env {
     pub os_like: Vec<String>,
 }
 
+/// The user's home folder: `$HOME`, or the one the system records for the user. When neither
+/// gives a real folder (unset, or `/`), a path that can't exist, so nothing on the system is ever
+/// mistaken for the user's own files and nothing can be trashed.
+pub fn home() -> PathBuf {
+    let usable = |p: &Path| p.is_absolute() && p.components().count() > 1;
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| usable(p))
+        .or_else(|| std::env::home_dir().filter(|p| usable(p)))
+        .unwrap_or_else(|| PathBuf::from("/nonexistent/depot-no-home"))
+}
+
 impl Env {
     pub fn system() -> Self {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+        let home = home();
         let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".cache"));
         Env {
             app_dirs: xdg::app_dirs(&home),
@@ -557,11 +569,31 @@ pub fn scan(env: &Env) -> Inventory {
     for p in pkgs.iter_mut().filter(|p| p.kind == Kind::Flatpak && twice.contains(&p.id)) {
         p.title = format!("{} ({})", p.title, if p.system { "all users" } else { "only you" });
     }
+    keep_others_data(&mut pkgs);
     pkgs.sort_by_cached_key(|p| p.title.to_lowercase());
     inv.duplicates = crate::group::duplicates(&pkgs);
     inv.unused_runtimes = flat_usage.map(|u| flatpak::unused(&pkgs, &u)).unwrap_or_default();
     inv.packages = pkgs;
     inv
+}
+
+/// Settings folders are guessed for hand-installed apps and AppImages from their names alone. A
+/// folder named after an app that is also installed another way (`~/.config/Code` with VS Code
+/// as a Deb) may well be that copy's, so it's never offered with the hand-installed one.
+fn keep_others_data(pkgs: &mut [Package]) {
+    let guessed = |k: Kind| matches!(k, Kind::Manual | Kind::AppImage);
+    let names: HashSet<String> = pkgs
+        .iter()
+        .filter(|p| !guessed(p.kind))
+        .flat_map(|p| [&p.name, &p.id, &p.title])
+        .map(|n| n.to_lowercase())
+        .collect();
+    for p in pkgs.iter_mut().filter(|p| guessed(p.kind)) {
+        if let Some(m) = p.manual.as_mut() {
+            m.data
+                .retain(|d| d.file_name().and_then(|n| n.to_str()).is_none_or(|n| !names.contains(&n.to_lowercase())));
+        }
+    }
 }
 
 #[cfg(test)]

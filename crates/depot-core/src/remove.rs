@@ -135,8 +135,9 @@ pub fn pacman_command(ids: &[String], purge: bool, deps: &[String], orphans: &[S
 /// instead of failing straight away.
 const APT_LOCK_WAIT: &str = "DPkg::Lock::Timeout=120";
 
-/// The apt command that removes the `ids` and exactly the listed orphans (dependents go with them anyway).
-pub fn apt_command(ids: &[String], purge: bool, orphans: &[String]) -> Vec<String> {
+/// The apt command that removes the `ids`, the packages that need them (`deps`, which would go
+/// anyway, named so the helper can check nothing else goes) and exactly the listed orphans.
+pub fn apt_command(ids: &[String], purge: bool, deps: &[String], orphans: &[String]) -> Vec<String> {
     let mut c = vec![
         "apt-get".to_string(),
         "-o".into(),
@@ -145,7 +146,7 @@ pub fn apt_command(ids: &[String], purge: bool, orphans: &[String]) -> Vec<Strin
         "-y".into(),
         "--".into(),
     ];
-    c.extend(ids.iter().chain(orphans).cloned());
+    c.extend(ids.iter().chain(deps).chain(orphans).cloned());
     c
 }
 
@@ -190,8 +191,37 @@ const PERSONAL: &[&str] = &[
     ".linuxbrew",
     ".nix-defexpr",
     "go",
+    ".local/share/applications",
+    ".local/share/icons",
+    ".local/share/icons/hicolor",
+    ".local/share/fonts",
+    ".local/share/themes",
+    ".local/share/Trash",
+    ".local/share/metainfo",
+    ".config/autostart",
+    ".fonts",
+    ".icons",
+    ".themes",
+    ".java",
+    ".m2",
+    ".gradle",
 ];
-const KEY_STORES: &[&str] = &[".ssh", ".gnupg", ".pki", ".password-store", ".local/share/keyrings"];
+/// Folders holding keys, passwords and cloud credentials: nothing inside them is ever trashed.
+const KEY_STORES: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".pki",
+    ".password-store",
+    ".local/share/keyrings",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".config/gcloud",
+    ".config/gh",
+    ".config/rclone",
+    ".netrc",
+];
 
 /// The user's own folders (Documents, Music…) as `xdg-user-dirs` names them in their language,
 /// when they're inside `home`.
@@ -200,8 +230,13 @@ fn user_dirs(home: &Path) -> Vec<PathBuf> {
     text.lines()
         .filter(|l| l.starts_with("XDG_"))
         .filter_map(|l| l.split_once('=').map(|(_, v)| v.trim().trim_matches('"')))
-        .filter_map(|v| v.strip_prefix("$HOME/"))
-        .map(|rel| home.join(rel.trim_end_matches('/')))
+        .filter_map(|v| match v.strip_prefix("$HOME/") {
+            Some(rel) => Some(home.join(rel.trim_end_matches('/'))),
+            // the file may also name them in full: "/home/kim/Dokumente"
+            None => {
+                Path::new(v.trim_end_matches('/')).starts_with(home).then(|| PathBuf::from(v.trim_end_matches('/')))
+            }
+        })
         .collect()
 }
 
@@ -281,12 +316,13 @@ mod tests {
         assert!(p.pk_ids.is_empty());
         // removing with no orphans ticked never asks apt to autoremove anything
         let lock = ["apt-get", "-o", APT_LOCK_WAIT];
-        assert_eq!(apt_command(&app, false, &[]), [&lock[..], &["remove", "-y", "--", "app"]].concat());
+        assert_eq!(apt_command(&app, false, &[], &[]), [&lock[..], &["remove", "-y", "--", "app"]].concat());
         assert_eq!(
-            apt_command(&app, true, &p.orphans[..1]),
+            apt_command(&app, true, &[], &p.orphans[..1]),
             [&lock[..], &["purge", "-y", "--", "app", &p.orphans[0]]].concat()
         );
-        assert!(!apt_command(&app, true, &p.orphans).iter().any(|a| a.contains("autoremove")));
+        assert!(!apt_command(&app, true, &p.deps, &p.orphans).iter().any(|a| a.contains("autoremove")));
+        assert!(apt_command(&app, false, &p.deps, &[]).contains(&"app-plugin".to_string()), "dependents are named");
         // several apps at once: none of them counts as a dependency of the others
         let both = ["app".to_string(), "app-plugin".to_string()];
         assert!(plan_from_dry_runs(Kind::Deb, &both, &with, &without).deps.is_empty());
@@ -355,14 +391,39 @@ mod tests {
         std::fs::create_dir_all(home.join(".config")).unwrap();
         std::fs::write(
             home.join(".config/user-dirs.dirs"),
-            "# written by xdg-user-dirs-update\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\nXDG_MUSIC_DIR=\"/elsewhere/Musik\"\n",
+            format!(
+                "# written by xdg-user-dirs-update\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\nXDG_MUSIC_DIR=\"/elsewhere/Musik\"\nXDG_VIDEOS_DIR=\"{}/Filme/\"\n",
+                home.display()
+            ),
         )
         .unwrap();
         let shared: [PathBuf; 0] = [];
-        for d in ["Dokumente", "AppImages", "snap", ".cargo", ".cargo/bin", ".nix-profile", ".steam", ".thunderbird"] {
+        for d in [
+            "Dokumente",
+            "Filme",
+            "AppImages",
+            "snap",
+            ".cargo",
+            ".cargo/bin",
+            ".nix-profile",
+            ".steam",
+            ".thunderbird",
+            ".local/share/applications",
+            ".local/share/icons",
+            ".config/autostart",
+            ".local/share/fonts",
+        ] {
             assert!(!safe_target(&home.join(d), &home, &shared), "{d} must never be trashed");
         }
-        assert!(!safe_target(&home.join(".password-store/bank.gpg"), &home, &shared));
+        for k in [
+            ".password-store/bank.gpg",
+            ".aws/credentials",
+            ".kube/config",
+            ".docker/config.json",
+            ".config/gh/hosts.yml",
+        ] {
+            assert!(!safe_target(&home.join(k), &home, &shared), "{k} holds keys");
+        }
         assert!(safe_target(&home.join("Dokumente/old-app"), &home, &shared), "only the folder itself is kept");
         assert!(safe_target(&home.join("Musik"), &home, &shared), "a user folder outside home protects nothing here");
         let _ = std::fs::remove_dir_all(root);

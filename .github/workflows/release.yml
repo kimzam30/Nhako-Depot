@@ -17,7 +17,7 @@ jobs:
     # Ubuntu 24.04's GTK, libadwaita and glibc set the oldest systems the packages run on
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install GTK 4 and libadwaita
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev appstream desktop-file-utils
       - uses: dtolnay/rust-toolchain@stable

@@ -17,6 +17,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+default-run = "depot"
 
 [dependencies]
 depot-core = { path = "crates/depot-core" }
@@ -52,6 +53,8 @@ depends = "$auto, pkexec | policykit-1, libglib2.0-bin"
 recommends = "packagekit"
 assets = [
     ["target/release/depot", "usr/bin/", "755"],
+    ["target/release/depot-helper", "usr/libexec/depot/", "755"],
+    ["data/dev.kimzam.Depot.policy", "usr/share/polkit-1/actions/", "644"],
     ["data/dev.kimzam.Depot.desktop", "usr/share/applications/", "644"],
     ["data/icons/hicolor/scalable/apps/dev.kimzam.Depot.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
     ["data/dev.kimzam.Depot.metainfo.xml", "usr/share/metainfo/", "644"],
@@ -67,6 +70,8 @@ license = "GPL-3.0-or-later"
 url = "https://github.com/kimzam30/Nhako-Depot"
 assets = [
     { source = "target/release/depot", dest = "/usr/bin/depot", mode = "755" },
+    { source = "target/release/depot-helper", dest = "/usr/libexec/depot/depot-helper", mode = "755" },
+    { source = "data/dev.kimzam.Depot.policy", dest = "/usr/share/polkit-1/actions/dev.kimzam.Depot.policy", mode = "644" },
     { source = "data/dev.kimzam.Depot.desktop", dest = "/usr/share/applications/dev.kimzam.Depot.desktop", mode = "644" },
     { source = "data/icons/hicolor/scalable/apps/dev.kimzam.Depot.svg", dest = "/usr/share/icons/hicolor/scalable/apps/dev.kimzam.Depot.svg", mode = "644" },
     { source = "data/dev.kimzam.Depot.metainfo.xml", dest = "/usr/share/metainfo/dev.kimzam.Depot.metainfo.xml", mode = "644" },
