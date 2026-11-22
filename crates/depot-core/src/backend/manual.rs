@@ -42,20 +42,47 @@ const LAYOUT_DIRS: &[&str] = &[
 /// one app's folder: another launcher's program lives in a different sub-folder than this
 /// program's, or a sibling sub-folder holds a program of its own (an app nobody made a launcher
 /// for). A folder that can't be read counts as a group, so less is removed rather than more.
+///
+/// When the program sits directly in `dir` (`~/Applications/tools/a.sh`), `dir` is a group if
+/// another launcher starts anything inside it, if it's a bare `bin`-style folder right under a
+/// root (`~/opt/bin`), or if the program is a script next to other scripts (a folder of
+/// someone's scripts). A compiled program next to other programs is one app's own folder: that's
+/// how most downloaded apps unpack (`Telegram/Telegram` beside `Telegram/Updater`).
 fn groups_apps(dir: &Path, program: &Path, others: &[PathBuf]) -> bool {
     let Some(child) = program.strip_prefix(dir).ok().and_then(|r| r.components().next()) else { return false };
     let child = dir.join(child);
-    if is_layout(&child) || !child.is_dir() {
+    if is_layout(&child) {
         return false;
     }
-    if others.iter().any(|o| o.starts_with(dir) && !o.starts_with(&child)) {
+    if is_layout(dir) {
+        return true;
+    }
+    if child.is_dir() {
+        if others.iter().any(|o| o.starts_with(dir) && !o.starts_with(&child)) {
+            return true;
+        }
+    } else if others.iter().any(|o| o.starts_with(dir) && o != program) {
         return true;
     }
     let Ok(rd) = std::fs::read_dir(dir) else { return true };
-    rd.flatten()
-        .map(|e| e.path())
-        .filter(|s| *s != child && !is_layout(s) && s.is_dir() && !s.is_symlink())
-        .any(|s| has_program(&s) || has_program(&s.join("bin")))
+    let siblings: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|s| *s != child && !s.is_symlink()).collect();
+    if !child.is_dir() && is_script(&child) && siblings.iter().any(|s| is_runnable(s) && is_script(s)) {
+        return true;
+    }
+    siblings.iter().filter(|s| !is_layout(s) && s.is_dir()).any(|s| has_program(s) || has_program(&s.join("bin")))
+}
+
+/// Whether `path` is a file anyone may run.
+fn is_runnable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Whether `path` starts with `#!`, so it's a script rather than a compiled program.
+fn is_script(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 2];
+    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == b"#!"
 }
 
 fn is_layout(dir: &Path) -> bool {
@@ -64,10 +91,7 @@ fn is_layout(dir: &Path) -> bool {
 
 /// Whether `dir` directly holds a file anyone may run.
 fn has_program(dir: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::read_dir(dir).is_ok_and(|rd| {
-        rd.flatten().any(|e| e.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
-    })
+    std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| is_runnable(&e.path())))
 }
 
 /// The app's own folder under one of the roots: the first folder below the root that holds the
@@ -186,9 +210,13 @@ pub(crate) fn belongings(
     files.extend(bin_links(home, target));
     let icon = entry.icon.as_str();
     if !icon.is_empty() && icon_users.get(icon).copied().unwrap_or(0) <= 1 {
+        // apps put their icons in the hicolor theme; other folders there are whole icon themes
+        // (Papirus, Tela…) the user installed, whose files are never one app's
+        let icons = home.join(".local/share/icons");
+        let p = Path::new(icon);
         if !icon.contains('/') {
-            find_icons(&home.join(".local/share/icons"), icon, 0, &mut files);
-        } else if Path::new(icon).starts_with(home.join(".local/share/icons")) && Path::new(icon).is_file() {
+            find_icons(&icons.join("hicolor"), icon, 0, &mut files);
+        } else if (p.starts_with(icons.join("hicolor")) || p.parent() == Some(icons.as_path())) && p.is_file() {
             files.push(PathBuf::from(icon));
         }
     }

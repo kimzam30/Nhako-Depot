@@ -1,5 +1,6 @@
 //! Running package-manager commands, how operations end, and small helpers for showing paths.
 
+use depot_core::helper::AUTH_MARKER;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use std::path::{Path, PathBuf};
@@ -29,6 +30,10 @@ impl Outcome {
 pub fn plain(details: &str, pk_code: Option<u32>) -> String {
     let d = details.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| d.contains(w));
+    // the helper's own refusals are already written for people
+    if let Some(l) = details.lines().find_map(|l| l.trim().strip_prefix("depot-helper refused: ")) {
+        return l.to_string();
+    }
     use crate::packagekit::{
         ERROR_CANNOT_FETCH_SOURCES, ERROR_CANNOT_GET_LOCK, ERROR_CANNOT_REMOVE_SYSTEM_PACKAGE,
         ERROR_DEP_RESOLUTION_FAILED, ERROR_LOCK_REQUIRED, ERROR_NO_NETWORK, ERROR_NO_SPACE_ON_DEVICE,
@@ -90,9 +95,6 @@ pub enum Step<'a> {
     Line(&'a str),
 }
 
-/// Printed by the root shell before the real command starts: seeing it means the password worked.
-const AUTH_MARKER: &str = "@@depot-authorized@@";
-
 /// Run a command, as root through pkexec when `root` is set, reporting progress to `on`.
 /// `cancel` stops it while it can still be stopped: always for user commands (with Ctrl+C, so
 /// Flatpak and Snap can stop cleanly), and for root ones only before the password is entered
@@ -102,8 +104,13 @@ pub async fn run(cmd: &[String], root: bool, cancel: &gio::Cancellable, on: impl
         return Outcome::failed("Nothing to run.");
     }
     let mut argv: Vec<String> = Vec::new();
-    if root {
-        // the marker line tells the password prompt apart from the work, which pkexec alone can't
+    if root && Path::new(depot_core::helper::PATH).is_file() {
+        // installed from a package: the password unlocks only Depot's helper, which runs nothing
+        // but the package-manager commands it knows (see `depot_core::helper`)
+        argv.extend(["pkexec".to_string(), depot_core::helper::PATH.to_string()]);
+    } else if root {
+        // installed from source into ~/.local, where no polkit action can be added without root.
+        // The marker line tells the password prompt apart from the work, which pkexec alone can't
         argv.extend(
             [
                 "pkexec",
@@ -152,10 +159,15 @@ pub async fn run(cmd: &[String], root: bool, cancel: &gio::Cancellable, on: impl
     if let Some(id) = stop {
         cancel.disconnect_cancelled(id);
     }
+    let code = proc.has_exited().then(|| proc.exit_status());
+    // a command that finished before the cancel reached it did its work: say so
+    if code == Some(0) {
+        return Outcome::Done;
+    }
     if cancel.is_cancelled() {
         return Outcome::Cancelled;
     }
-    match proc.has_exited().then(|| proc.exit_status()) {
+    match code {
         Some(0) => Outcome::Done,
         // pkexec: 126 = the prompt was dismissed, 127 = not authorised. Once the marker was
         // printed they come from the command itself (127 = program not found). With no password
@@ -188,7 +200,7 @@ pub fn fraction(pct: u32) -> Option<f64> {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    depot_core::home()
 }
 
 /// A path with the home folder written as `~`.
@@ -206,6 +218,10 @@ mod tests {
 
     #[test]
     fn plain_language_failures() {
+        assert!(
+            plain("@@x\ndepot-helper refused: removing these now would also remove libx.", None)
+                .starts_with("removing")
+        );
         assert_eq!(plain("E: Could not get lock /var/lib/dpkg/lock-frontend", None), BUSY);
         assert_eq!(plain("whatever", Some(crate::packagekit::ERROR_NO_NETWORK)), OFFLINE);
         assert!(plain("error: snap \"x\" has running apps (x)", None).contains("Close it"));

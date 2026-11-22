@@ -75,6 +75,26 @@ pub struct Operation {
     closed: Rc<Cell<bool>>,
     /// Something was already changed, so "Nothing has changed yet" would be wrong.
     changed: Cell<bool>,
+    /// On the working page: something may be changing the computer right now.
+    working: Cell<bool>,
+}
+
+thread_local! {
+    /// How many sheets are working right now (see [`busy`]).
+    static WORKING: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Whether some sheet is in the middle of changing the computer, so quitting now could leave a
+/// package manager half done.
+pub fn busy() -> bool {
+    WORKING.with(|w| w.get() > 0)
+}
+
+impl Drop for Operation {
+    // a sheet dropped without a result must not keep Depot "busy" for good
+    fn drop(&mut self) {
+        self.set_working(false);
+    }
 }
 
 struct ResultPage {
@@ -296,7 +316,9 @@ impl Operation {
             hovered,
             closed,
             changed: Cell::new(false),
+            working: Cell::new(false),
         });
+        op.set_working(true);
         {
             let w = Rc::downgrade(&op);
             op.cancel.connect_clicked(move |b| {
@@ -330,6 +352,7 @@ impl Operation {
             let w = Rc::downgrade(&op);
             op.dialog.connect_closed(move |_| {
                 if let Some(op) = w.upgrade() {
+                    op.set_working(false);
                     op.closed.set(true);
                     if let Some(tx) = op.choice.borrow_mut().take() {
                         let _ = tx.send(Choice::Done);
@@ -357,8 +380,15 @@ impl Operation {
         }
     }
 
+    fn set_working(&self, on: bool) {
+        if self.working.replace(on) != on {
+            WORKING.with(|w| w.set(if on { w.get() + 1 } else { w.get().saturating_sub(1) }));
+        }
+    }
+
     /// Close without a result page (the user backed out before anything happened).
     pub fn close(&self) {
+        self.set_working(false);
         self.closed.set(true);
         self.dialog.set_can_close(true);
         self.dialog.force_close();
@@ -479,6 +509,7 @@ impl Operation {
         if self.closed.get() {
             return Choice::Done;
         }
+        self.set_working(false);
         self.pulsing.set(false);
         self.cancellable(None);
         let p = &self.result;
@@ -536,6 +567,7 @@ impl Operation {
 
     /// Back to the working page for another go in the same sheet, after "Try again".
     pub fn reset(&self) {
+        self.set_working(true);
         self.dialog.set_can_close(false);
         self.authorized.set_reveal_child(false);
         self.bar.set_fraction(0.0);

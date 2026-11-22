@@ -86,15 +86,31 @@ fn save(c: &Path, stamp: &str, known: &HashMap<PathBuf, Option<String>>) {
         }
     }
     if let Some(dir) = c.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        // only this user may read or change the cache: a changed one could tie a launcher to the
+        // wrong package, and that package would then be offered for removal
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
     // per process and per call, so two scans at once (the app and `depot --list-only`, or a
     // refresh while a scan is still running) never write the same file
     static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = c.with_extension(format!("tmp{}-{n}", std::process::id()));
-    if std::fs::write(&tmp, text).is_ok() {
+    let written = {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .and_then(|mut f| f.write_all(text.as_bytes()))
+    };
+    if written.is_ok() {
         let _ = std::fs::rename(&tmp, c);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 

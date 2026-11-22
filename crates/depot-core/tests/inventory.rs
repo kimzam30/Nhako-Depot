@@ -206,7 +206,11 @@ fn web_apps_and_broken_launchers() {
         "home/.local/share/applications/brave-gone.desktop",
         "Name=Old\nExec=/opt/brave.com/brave/brave --app-id=x",
     );
-    f.launcher("home/.local/share/applications/steam.desktop", "Name=Steam\nExec=/usr/games/steam %U");
+    // inside the fake root, so a real /usr/games/steam on the test machine doesn't matter
+    f.launcher(
+        "home/.local/share/applications/steam.desktop",
+        &format!("Name=Steam\nExec={} %U", f.p("usr/games/steam").display()),
+    );
     f.launcher("home/.local/share/applications/dev.kimzam.Depot.desktop", "Name=Depot\nExec=depot");
     let inv = scan(&f.env());
     let teams = find(&inv.packages, "Teams")[0];
@@ -293,6 +297,42 @@ fn shared_folder_is_not_one_apps_folder() {
     assert_eq!(dir("B"), Some(f.p("home/Applications/tools/b")));
     assert_eq!(dir("Foo"), Some(f.p("home/.local/opt/foo")));
     assert_eq!(dir("Helper"), Some(f.p("home/.local/opt/foo")));
+}
+
+/// A program sitting straight in a shared folder never makes that folder its own.
+#[test]
+fn programs_side_by_side_are_not_one_app() {
+    let f = Fake::new("sidebyside");
+    // two launchers start programs from the same folder
+    let a = f.exe("home/Applications/tools/a.sh");
+    let b = f.exe("home/Applications/tools/b.sh");
+    f.launcher("home/.local/share/applications/a.desktop", &format!("Name=A\nExec={}", a.display()));
+    f.launcher("home/.local/share/applications/b.desktop", &format!("Name=B\nExec={}", b.display()));
+    // a bare bin folder right under an app root
+    let c = f.exe("home/opt/bin/c");
+    f.launcher("home/.local/share/applications/c.desktop", &format!("Name=C\nExec={}", c.display()));
+    // one script with a launcher next to scripts without one
+    let d = f.exe("home/.local/opt/scripts/d.sh");
+    f.exe("home/.local/opt/scripts/backup.sh");
+    f.launcher("home/.local/share/applications/d.desktop", &format!("Name=D\nExec={}", d.display()));
+    // a downloaded app: a compiled program beside its own helper program
+    let tg = f.p("home/.local/opt/Telegram/Telegram");
+    fs::create_dir_all(tg.parent().unwrap()).unwrap();
+    fs::write(&tg, b"\x7fELF fake").unwrap();
+    fs::set_permissions(&tg, fs::Permissions::from_mode(0o755)).unwrap();
+    let up = f.p("home/.local/opt/Telegram/Updater");
+    fs::write(&up, b"\x7fELF fake").unwrap();
+    fs::set_permissions(&up, fs::Permissions::from_mode(0o755)).unwrap();
+    f.launcher("home/.local/share/applications/tg.desktop", &format!("Name=Telegram\nExec={}", tg.display()));
+
+    let inv = scan(&f.env());
+    let plan = |title: &str| find(&inv.packages, title)[0].manual.clone().unwrap();
+    for t in ["A", "B", "C", "D"] {
+        let p = plan(t);
+        assert_eq!(p.appdir, None, "{t} must not claim a shared folder");
+        assert!(!p.files.iter().any(|x| x.is_dir()), "{t} would trash a folder: {:?}", p.files);
+    }
+    assert_eq!(plan("Telegram").appdir, Some(f.p("home/.local/opt/Telegram")));
 }
 
 /// Settings folders are only offered when they carry the app's own name, and never shared ones.
@@ -691,4 +731,32 @@ fn cargo_programs_are_listed_and_own_their_launchers() {
     let rg = find(&inv.packages, "ripgrep");
     assert_eq!((rg[0].kind, rg[0].role, rg[0].version.as_str()), (Kind::Cargo, Role::Tool, "14.1.0"));
     assert!(inv.warnings.is_empty(), "{:?}", inv.warnings);
+}
+
+/// Icons inside a whole icon theme the user installed are never one app's, even when the name matches.
+#[test]
+fn icon_themes_are_never_trashed() {
+    let f = Fake::new("icon-themes");
+    let prog = f.exe("home/.local/opt/zed/zed");
+    f.launcher("home/.local/share/applications/zed.desktop", &format!("Name=Zed\nIcon=zed\nExec={}", prog.display()));
+    f.write("home/.local/share/icons/hicolor/128x128/apps/zed.png", "png");
+    f.write("home/.local/share/icons/Papirus/64x64/apps/zed.svg", "svg");
+    let inv = scan(&f.env());
+    let files = &find(&inv.packages, "Zed")[0].manual.as_ref().unwrap().files;
+    assert!(files.contains(&f.p("home/.local/share/icons/hicolor/128x128/apps/zed.png")), "{files:?}");
+    assert!(!files.iter().any(|p| p.starts_with(f.p("home/.local/share/icons/Papirus"))), "{files:?}");
+}
+
+/// A settings folder named after an app that is also installed as a package stays with that package.
+#[test]
+fn guessed_data_skips_another_copys_folder() {
+    let f = Fake::new("data-other-copy");
+    let bin = f.exe("usr/bin/code");
+    f.deb("code", &[&bin]);
+    let img = f.appimage("home/Applications/Code-1.90.AppImage");
+    f.launcher("home/.local/share/applications/code-ai.desktop", &format!("Name=Code\nExec={}", img.display()));
+    f.write("home/.config/Code/settings.json", "{}");
+    let inv = scan(&f.env());
+    let ai = inv.packages.iter().find(|p| p.kind == Kind::AppImage).unwrap();
+    assert!(ai.manual.as_ref().unwrap().data.is_empty(), "{:?}", ai.manual);
 }
