@@ -39,6 +39,12 @@ pub struct Env {
     pub os_like: Vec<String>,
 }
 
+/// An XDG base folder from the environment. Empty or relative values don't count (the spec says
+/// to ignore them); they would otherwise point into whatever folder Depot was started from.
+pub fn xdg_dir(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
 /// The user's home folder: `$HOME`, or the one the system records for the user. When neither
 /// gives a real folder (unset, or `/`), a path that can't exist, so nothing on the system is ever
 /// mistaken for the user's own files and nothing can be trashed.
@@ -54,7 +60,7 @@ pub fn home() -> PathBuf {
 impl Env {
     pub fn system() -> Self {
         let home = home();
-        let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".cache"));
+        let cache = xdg_dir("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache"));
         Env {
             app_dirs: xdg::app_dirs(&home),
             path: exec::search_path(&home),

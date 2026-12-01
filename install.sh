@@ -68,7 +68,7 @@ case "$BIN" in
     *) EXEC="$BIN" ;;
 esac
 EXEC_SED=$(printf '%s' "$EXEC" | sed 's/[\\&|]/\\&/g')
-sed "s|^Exec=depot\$|Exec=$EXEC_SED|" "data/$APP_ID.desktop" > "$APPS/$APP_ID.desktop"
+sed -e "s|^Exec=depot |Exec=$EXEC_SED |" -e "s|^Exec=depot\$|Exec=$EXEC_SED|" "data/$APP_ID.desktop" > "$APPS/$APP_ID.desktop"
 refresh_menus
 
 echo

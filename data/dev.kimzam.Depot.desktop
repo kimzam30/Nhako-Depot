@@ -2,7 +2,8 @@
 Type=Application
 Name=Depot
 Comment=See, update and remove every app installed on your computer
-Exec=depot
+Exec=depot %F
+MimeType=application/vnd.appimage;application/x-iso9660-appimage;
 Icon=dev.kimzam.Depot
 Categories=System;PackageManager;GTK;
 Keywords=uninstall;remove;update;upgrade;apps;packages;deb;rpm;pacman;snap;flatpak;appimage;cargo;npm;homebrew;

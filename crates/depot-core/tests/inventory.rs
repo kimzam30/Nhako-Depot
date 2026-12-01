@@ -760,3 +760,212 @@ fn guessed_data_skips_another_copys_folder() {
     let ai = inv.packages.iter().find(|p| p.kind == Kind::AppImage).unwrap();
     assert!(ai.manual.as_ref().unwrap().data.is_empty(), "{:?}", ai.manual);
 }
+
+// ---- installing downloaded apps (integrate.rs), end to end
+
+use depot_core::integrate::{self, Format, Place};
+use std::process::Command;
+
+fn run(cmd: &mut Command) {
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "{cmd:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn have(tool: &str) -> bool {
+    Command::new("sh").args(["-c", &format!("command -v {tool}")]).output().is_ok_and(|o| o.status.success())
+}
+
+/// A downloaded app folder: a compiled-looking program, a helper and an icon.
+fn app_tree(f: &Fake, rel: &str) -> PathBuf {
+    let dir = f.p(rel);
+    fs::create_dir_all(dir.join("Zed-1.2/lib")).unwrap();
+    for (name, body) in [
+        ("Zed-1.2/zed", "\x7fELF app"),
+        ("Zed-1.2/crash-reporter", "\x7fELF helper"),
+        ("Zed-1.2/lib/libz.so.1", "\x7fELF lib"),
+    ] {
+        fs::write(dir.join(name), body).unwrap();
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fs::write(dir.join("Zed-1.2/zed.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x80\0\0\0\x80").unwrap();
+    dir
+}
+
+fn installed_plan(f: &Fake, title: &str) -> Vec<PathBuf> {
+    let inv = scan(&f.env());
+    let p = find(&inv.packages, title);
+    assert_eq!(
+        p.len(),
+        1,
+        "{title} should be found once: {:#?}",
+        inv.packages.iter().map(|p| &p.title).collect::<Vec<_>>()
+    );
+    p[0].manual.as_ref().unwrap().files.clone()
+}
+
+#[test]
+fn install_a_tarball_and_find_it_again() {
+    let f = Fake::new("install-tar");
+    let src = app_tree(&f, "src");
+    let tarball = f.p("home/Downloads/Zed-1.2-linux-x86_64.tar.gz");
+    fs::create_dir_all(tarball.parent().unwrap()).unwrap();
+    run(Command::new("tar").arg("-czf").arg(&tarball).arg("-C").arg(&src).arg("Zed-1.2"));
+    let home = f.p("home");
+
+    let s = integrate::stage(&tarball, &home).unwrap();
+    assert_eq!(s.format, Format::Tar);
+    assert_eq!(s.title, "Zed");
+    assert_eq!(s.sha256.len(), 64);
+    assert!(s.programs[0].ends_with("Zed-1.2/zed"), "the app beats its crash reporter: {:?}", s.programs);
+    assert!(!s.programs.iter().any(|p| p.to_string_lossy().contains("lib")), "libraries are never the app");
+    assert!(s.icon.as_ref().is_some_and(|i| i.ends_with("zed.png")));
+
+    let done = integrate::install(&s, Place::Keep, "Zed", &s.programs[0].clone(), &home).unwrap();
+    assert_eq!(done.program, home.join(".local/opt/zed/zed"));
+    assert!(tarball.exists(), "Keep leaves the download alone");
+    assert!(!s.staging.exists(), "nothing is left behind");
+    let text = fs::read_to_string(&done.launcher).unwrap();
+    assert_eq!(integrate::launcher_argv(&text), [done.program.to_string_lossy()]);
+    assert!(done.icon.as_ref().unwrap().starts_with(home.join(".local/share/icons/hicolor/128x128/apps")));
+
+    // the scan finds it as a hand-installed app, and removing it takes exactly what was installed
+    let files = installed_plan(&f, "Zed");
+    assert!(files.contains(&done.launcher) && files.contains(&home.join(".local/opt/zed")), "{files:?}");
+    assert!(files.contains(done.icon.as_ref().unwrap()), "{files:?}");
+    assert!(!files.contains(&tarball));
+
+    // a second copy doesn't silently replace the first
+    let again = integrate::stage(&tarball, &home).unwrap();
+    assert!(integrate::install(&again, Place::Keep, "Zed", &again.programs[0].clone(), &home).is_err());
+    integrate::discard(&again);
+    assert!(!again.staging.exists());
+}
+
+#[test]
+fn install_a_zip() {
+    if !have("zip") || !have("unzip") {
+        return;
+    }
+    let f = Fake::new("install-zip");
+    let src = app_tree(&f, "src");
+    let zip = f.p("home/Downloads/zed.zip");
+    fs::create_dir_all(zip.parent().unwrap()).unwrap();
+    run(Command::new("zip").arg("-qr").arg(&zip).arg("Zed-1.2").current_dir(&src));
+    let home = f.p("home");
+    let s = integrate::stage(&zip, &home).unwrap();
+    assert_eq!(s.format, Format::Zip);
+    let done = integrate::install(&s, Place::Move, "", &s.programs[0].clone(), &home).unwrap();
+    assert_eq!(done.title, "zed");
+    assert!(fs::metadata(&done.program).unwrap().permissions().mode() & 0o100 != 0);
+}
+
+/// Archives that try to write outside their folder, or carry links out of it, are caught.
+#[test]
+fn hostile_archives() {
+    let f = Fake::new("install-hostile");
+    let home = f.p("home");
+    let work = f.p("work/inner");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(f.p("work/evil"), "x").unwrap();
+    let dl = f.p("home/Downloads");
+    fs::create_dir_all(&dl).unwrap();
+    // a member named ../evil
+    let up = dl.join("up.tar");
+    // -P keeps the ../ that tar would otherwise strip when making it
+    run(Command::new("tar").arg("-cPf").arg(&up).arg("-C").arg(&work).arg("../evil"));
+    let listed = Command::new("tar").arg("-tPf").arg(&up).output().unwrap();
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("../evil"), "the test archive really is hostile");
+    let err = integrate::stage(&up, &home).unwrap_err();
+    assert!(err.contains("outside"), "{err}");
+    // a link pointing out of the app, next to a real program
+    let app = f.p("work/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("app"), "\x7fELF").unwrap();
+    fs::set_permissions(app.join("app"), fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", app.join("passwd")).unwrap();
+    let linky = dl.join("app-1.0.tar.xz");
+    run(Command::new("tar").arg("-cJf").arg(&linky).arg("-C").arg(f.p("work")).arg("app"));
+    let s = integrate::stage(&linky, &home).unwrap();
+    let root = s.root.clone().unwrap();
+    assert!(root.join("app").exists());
+    assert!(root.join("passwd").symlink_metadata().is_err(), "the link out was removed");
+    integrate::discard(&s);
+    // not an app at all
+    fs::write(dl.join("notes.tar.gz"), "plain text").unwrap();
+    assert!(integrate::stage(&dl.join("notes.tar.gz"), &home).is_err());
+    // nothing to run
+    let docs = f.p("work/docs");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("README"), "hi").unwrap();
+    let only_docs = dl.join("docs.tar.gz");
+    run(Command::new("tar").arg("-czf").arg(&only_docs).arg("-C").arg(f.p("work")).arg("docs"));
+    let err = integrate::stage(&only_docs, &home).unwrap_err();
+    assert!(err.contains("couldn't find a program"), "{err}");
+    let leftovers: Vec<_> = fs::read_dir(home.join(".local/opt")).unwrap().flatten().collect();
+    assert!(leftovers.is_empty(), "failed installs leave nothing behind: {leftovers:?}");
+}
+
+/// An AppImage's own launcher and icon are read out of it without running it.
+#[test]
+fn install_an_appimage() {
+    if !have("mksquashfs") || !have("unsquashfs") {
+        return;
+    }
+    let f = Fake::new("install-appimage");
+    let fsroot = f.p("work/root");
+    fs::create_dir_all(fsroot.join("usr/share/icons/hicolor/256x256/apps")).unwrap();
+    fs::write(
+        fsroot.join("notes.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Notes Pro\nComment=Take notes\nExec=AppRun %U\nIcon=notes\nCategories=Office;\n",
+    )
+    .unwrap();
+    fs::write(
+        fsroot.join("usr/share/icons/hicolor/256x256/apps/notes.png"),
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x01\0\0\0\x01\0",
+    )
+    .unwrap();
+    // AppRun would prove the file was run if it ever were
+    let proof = f.p("ran");
+    fs::write(fsroot.join("AppRun"), format!("#!/bin/sh\ntouch {}\n", proof.display())).unwrap();
+    let sq = f.p("work/fs.sq");
+    run(Command::new("mksquashfs").arg(&fsroot).arg(&sq).args(["-quiet", "-noappend", "-all-root"]));
+    // a 64-byte ELF header whose section table ends where the file system starts
+    let mut head = vec![0u8; 64];
+    head[..4].copy_from_slice(b"\x7fELF");
+    head[4] = 2;
+    head[5] = 1;
+    head[6] = 1;
+    head[8..11].copy_from_slice(b"AI\x02");
+    head[0x28..0x30].copy_from_slice(&0u64.to_le_bytes());
+    head[0x3a..0x3c].copy_from_slice(&64u16.to_le_bytes());
+    head[0x3c..0x3e].copy_from_slice(&1u16.to_le_bytes());
+    head.extend(fs::read(&sq).unwrap());
+    let img = f.p("home/Downloads/Notes_Pro-2.0-x86_64.AppImage");
+    fs::create_dir_all(img.parent().unwrap()).unwrap();
+    fs::write(&img, head).unwrap();
+    let home = f.p("home");
+
+    let s = integrate::stage(&img, &home).unwrap();
+    assert_eq!(s.format, Format::AppImage);
+    assert_eq!((s.title.as_str(), s.comment.as_str()), ("Notes Pro", "Take notes"));
+    assert_eq!(s.categories, ["Office"]);
+    assert_eq!(s.field_code.as_deref(), Some("%U"));
+    assert!(s.icon.as_ref().is_some_and(|i| i.ends_with("notes.png")), "{:?}", s.icon);
+
+    let done = integrate::install(&s, Place::Move, "Notes Pro", &img, &home).unwrap();
+    assert_eq!(done.program, home.join("Applications/Notes_Pro-2.0-x86_64.AppImage"));
+    assert!(!img.exists(), "Move takes it out of Downloads");
+    assert!(!proof.exists(), "the AppImage was never run");
+    assert!(done.icon.as_ref().unwrap().ends_with("hicolor/256x256/apps/depot-notes-pro.png"));
+    let text = fs::read_to_string(&done.launcher).unwrap();
+    assert!(text.contains("Categories=Office;") && text.contains(" %U\n"), "{text}");
+
+    let inv = scan(&f.env());
+    let p = find(&inv.packages, "Notes Pro");
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].kind, Kind::AppImage);
+    let files = &p[0].manual.as_ref().unwrap().files;
+    for want in [&done.launcher, &done.program, done.icon.as_ref().unwrap()] {
+        assert!(files.contains(want), "{want:?} missing from {files:?}");
+    }
+}

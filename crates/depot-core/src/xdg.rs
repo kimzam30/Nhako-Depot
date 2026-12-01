@@ -15,7 +15,7 @@ pub struct Launcher {
 /// Snap and Flatpak export folders even when `XDG_DATA_DIRS` leaves them out.
 pub fn app_dirs(home: &Path) -> Vec<PathBuf> {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let data_home = var("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
+    let data_home = crate::inventory::xdg_dir("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
     let mut roots = vec![data_home];
     let dirs = var("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     // relative entries would be read from wherever Depot was started; the spec says to ignore them

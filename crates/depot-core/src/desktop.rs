@@ -22,6 +22,8 @@ pub struct DesktopEntry {
     pub no_display: bool,
     pub only_show_in: Vec<String>,
     pub not_show_in: Vec<String>,
+    /// Menu categories (`Graphics`, `Office`…).
+    pub categories: Vec<String>,
 }
 
 /// Locale suffixes to prefer for `Name[xx]`, best first.
@@ -157,6 +159,7 @@ impl DesktopEntry {
                 "NoDisplay" => e.no_display = v == "true",
                 "OnlyShowIn" => e.only_show_in = list(v),
                 "NotShowIn" => e.not_show_in = list(v),
+                "Categories" => e.categories = list(v),
                 _ => {}
             }
         }

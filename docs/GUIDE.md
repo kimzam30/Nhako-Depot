@@ -150,13 +150,37 @@ last checked. Click the **refresh** button (the circular arrow), or press **F5**
 away (**Ctrl+R** and **Refresh** in the main menu work too). If Depot couldn't reach any software source, it says so and asks you to check your internet
 connection.
 
-## 6. Clean up broken launchers
+## 6. Install an app you downloaded
+
+Some apps come as a single **AppImage** file, or as an archive ending in **.tar.gz**, **.tar.xz**
+or **.zip**, instead of from your Software app. Depot can install these so they show up in your
+app menu like any other app.
+
+1. Click the **+** button at the top left (or press **Ctrl+O**), and pick the file in your
+   Downloads folder. You can also drag the file onto Depot's window, or open an AppImage with Depot
+   from your file manager.
+2. Depot looks inside the file, without running anything in it, and shows the app's name, icon and
+   version, plus the file's size and SHA-256 checksum. If the download page lists a checksum,
+   compare the two: if they differ, don't install it.
+3. Choose **where it should go**. Depot asks every time:
+   - For an AppImage: **move it to your Applications folder**, or **leave it where it is** (then
+     don't move or delete it later, or the app stops working).
+   - For an archive: Depot always unpacks the app into a folder of its own. Choose whether to
+     **move the download to the Trash** afterwards or **keep it**.
+4. Tick **I trust where this file came from**. An app installed this way can do anything you can,
+   so only install files from the app's own website.
+5. Click **Install**. When it's done, the app is in your app menu.
+
+The app then shows in Depot under **AppImages** or **Manual installs**, and you uninstall it the
+same way as any other app. Its icon and menu entry go to the Trash with it.
+
+## 7. Clean up broken launchers
 
 When an app is removed but its menu entry stays behind, you get an icon in your app menu that does
 nothing. Depot lists these under **Broken launchers**. Open one and click **Remove leftover
 launcher** to move it to the Trash.
 
-## 7. Free up space from Flatpak runtimes
+## 8. Free up space from Flatpak runtimes
 
 Flatpak apps share building blocks called **runtimes**, and a runtime can take a gigabyte or more.
 When you uninstall the last app that needed one, the runtime stays behind. Click **Advanced**, then
@@ -166,7 +190,7 @@ and how much space they take. Click **Clean up**, check the list, and click **Re
 Runtimes you installed yourself on purpose (Flatpak calls these "pinned") are never offered. If an
 app needs a removed runtime again later, Flatpak downloads it when you install that app.
 
-## 8. Developer tools
+## 9. Developer tools
 
 If you install programs with **cargo**, **npm**, **pipx**, **Homebrew** or **Nix**, Depot lists
 them under **Advanced → Developer tools**. Uninstalling one runs that tool's own uninstall command
@@ -177,7 +201,7 @@ Updates for cargo, npm and Homebrew programs show on the Updates page. pipx and 
 simple way to ask what's out of date, so update those with `pipx upgrade-all` or
 `nix profile upgrade` yourself.
 
-## 9. When something goes wrong
+## 10. When something goes wrong
 
 | What you see | What to do |
 | --- | --- |
@@ -189,9 +213,9 @@ simple way to ask what's out of date, so update those with `pipx upgrade-all` or
 | "Couldn't check everything" on the Updates page | Check your internet connection, then click the refresh button. |
 | An app is missing or in the wrong place | Click the refresh button on the main page. If it's still wrong, please report it (below). |
 
-## 10. Menu, shortcuts and About
+## 11. Menu, shortcuts and About
 
-The menu button (three lines, top right) has **Refresh**, **Select Apps**, **Keyboard Shortcuts** (also
+The menu button (three lines, top right) has **Install from File…**, **Refresh**, **Select Apps**, **Keyboard Shortcuts** (also
 **Ctrl+?**), **Privacy**, **Report a Problem** and **About Depot**. The About window shows the
 version, what's new, the licence and legal notices, and a **Troubleshooting** page you can copy
 into a bug report.
