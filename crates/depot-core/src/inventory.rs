@@ -374,7 +374,8 @@ pub fn scan(env: &Env) -> Inventory {
                 let e = &launchers[i].entry;
                 e.id != SELF_ID
                     && e.shown(&env.desktops)
-                    && (e.try_exec.is_empty() || exec::resolve(&e.try_exec, &env.path).is_some())
+                    && (e.try_exec.is_empty()
+                        || exec::resolve(&e.try_exec, &env.path).is_some_and(|p| exec::runnable(&p)))
             })
             .collect();
         let claims: Vec<Claim> = shown.iter().map(|&i| claim(&launchers[i], env)).collect();

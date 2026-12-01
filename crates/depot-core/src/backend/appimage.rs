@@ -61,6 +61,15 @@ fn folders(home: &Path) -> Vec<(PathBuf, u8)> {
         .collect()
 }
 
+/// The smallest real AppImage: its built-in runtime alone is larger than this.
+const MIN_SIZE: u64 = 64 * 1024;
+
+/// Whether a file in a busy folder (Downloads, Desktop) could be an AppImage at all, judged
+/// without opening it: named `*.AppImage`, or big enough to hold one.
+fn worth_opening(p: &Path) -> bool {
+    has_extension(p) || std::fs::metadata(p).is_ok_and(|m| m.len() >= MIN_SIZE)
+}
+
 fn find(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -71,7 +80,7 @@ fn find(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
                 find(&p, depth - 1, out);
             }
         // a link to an AppImage counts too (followed only for files, never into folders)
-        } else if (t.is_file() || (t.is_symlink() && p.is_file())) && is_appimage(&p) {
+        } else if (t.is_file() || (t.is_symlink() && p.is_file())) && worth_opening(&p) && is_appimage(&p) {
             out.push(p);
         }
     }

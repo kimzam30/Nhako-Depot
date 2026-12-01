@@ -146,9 +146,15 @@ pub fn target(argv: &[String], search: &[PathBuf]) -> Option<Target> {
     if let Some(name) = prog.strip_prefix("/snap/bin/") {
         return Some(Target::Snap(name.split('.').next().unwrap_or(name).to_string()));
     }
+    let path = resolve(prog, search);
+    // `Exec=spotify` found through PATH in /snap/bin is the Snap, not snapd's `/usr/bin/snap`
+    // that the link points at
+    if let Some(name) = path.as_deref().and_then(|p| p.strip_prefix("/snap/bin").ok()).and_then(|n| n.to_str()) {
+        return Some(Target::Snap(name.split('.').next().unwrap_or(name).to_string()));
+    }
     let generic = is_generic(b);
     let script = rest.iter().map(Path::new).find(|p| generic && p.is_absolute() && p.is_file()).map(Path::to_path_buf);
-    Some(Target::Program { path: resolve(prog, search), generic, script })
+    Some(Target::Program { path, generic, script })
 }
 
 /// Look a program up the way a shell would.
@@ -158,6 +164,12 @@ pub fn resolve(prog: &str, search: &[PathBuf]) -> Option<PathBuf> {
         return (p.is_absolute() && p.is_file()).then(|| p.to_path_buf());
     }
     search.iter().map(|d| d.join(prog)).find(|p| p.is_file())
+}
+
+/// Whether `p` is a file anyone may run (`TryExec` needs that, not just a file).
+pub fn runnable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// Spellings a package database might use for this file: as found, fully resolved,
@@ -224,6 +236,19 @@ mod tests {
 
     fn a(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// Only where Snap is installed: a command found through PATH in /snap/bin is that Snap.
+    #[test]
+    fn snap_commands_found_through_path() {
+        let Some(cmd) = std::fs::read_dir("/snap/bin")
+            .ok()
+            .and_then(|rd| rd.flatten().find(|e| e.file_name().to_str().is_some_and(|n| !n.contains('.'))))
+        else {
+            return;
+        };
+        let name = cmd.file_name().into_string().unwrap();
+        assert_eq!(target(&a(&[&name]), &[PathBuf::from("/snap/bin")]), Some(Target::Snap(name.clone())));
     }
 
     #[test]

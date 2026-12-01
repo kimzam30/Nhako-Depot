@@ -60,7 +60,8 @@ pub fn parse_holdpkg(conf: &str) -> HashSet<String> {
     conf.lines()
         .filter_map(|l| {
             let (k, v) = l.split_once('=')?;
-            (k.trim() == "HoldPkg").then_some(v)
+            // a trailing `# comment` isn't more package names
+            (k.trim() == "HoldPkg").then(|| v.split('#').next().unwrap_or(""))
         })
         .flat_map(|v| v.split_whitespace().map(str::to_string))
         .collect()
@@ -172,8 +173,9 @@ mod tests {
         assert!(!dep.user_installed);
         let aur: HashSet<String> = ["firefox".to_string()].into();
         assert!(parse_desc(DESC, &none, &aur).unwrap().foreign);
-        let held = parse_holdpkg("[options]\nHoldPkg     = pacman firefox\n#HoldPkg = nope\n");
+        let held = parse_holdpkg("[options]\nHoldPkg     = pacman firefox # keep these\n#HoldPkg = nope\n");
         assert!(held.contains("firefox") && !held.contains("nope"));
+        assert!(!held.iter().any(|h| h.starts_with('#') || h == "keep"), "{held:?}");
         assert!(parse_desc(DESC, &held, &none).unwrap().blocked.is_some());
     }
 

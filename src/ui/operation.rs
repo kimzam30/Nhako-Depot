@@ -151,6 +151,7 @@ impl Operation {
             .halign(gtk::Align::Center)
             .build();
         let spinner = gtk::Spinner::builder().spinning(true).width_request(48).height_request(48).build();
+        spinner.update_property(&[gtk::accessible::Property::Label("Working")]);
         phase.add_named(&spinner, Some("busy"));
         let lock = gtk::Image::builder().icon_name("dialog-password-symbolic").pixel_size(48).build();
         lock.add_css_class("op-pulse");
@@ -366,6 +367,13 @@ impl Operation {
                 b.clipboard().set_text(&text.text());
                 b.set_label("Copied");
                 super::widgets::announce(b, "Copied");
+                // back to its name, so it reads as a button that can be pressed again
+                let b = b.downgrade();
+                glib::timeout_add_local_once(Duration::from_secs(2), move || {
+                    if let Some(b) = b.upgrade() {
+                        b.set_label("Copy details");
+                    }
+                });
             });
         }
         op

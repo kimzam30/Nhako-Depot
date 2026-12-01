@@ -154,6 +154,12 @@ pub fn set_mode(st: &Rc<State>, on: bool) {
 
 /// Tick or untick an app. Apps Depot can't remove say why instead.
 pub fn toggle(st: &Rc<State>, p: &Package) {
+    // the check works out what removing the ticked apps does; changing them now would make its
+    // answer wrong
+    if remove::checking(&st.sel_remove) {
+        st.toast("Wait a moment: Depot is still checking the apps you ticked.");
+        return;
+    }
     if let Some(reason) = &p.blocked {
         st.toast(&format!("{} can't be selected: {}", p.title, reason.trim_end_matches('.')));
         return;
@@ -171,6 +177,10 @@ pub fn toggle(st: &Rc<State>, p: &Package) {
 
 /// Tick everything the grid shows now.
 pub fn select_all(st: &Rc<State>) {
+    if remove::checking(&st.sel_remove) {
+        st.toast("Wait a moment: Depot is still checking the apps you ticked.");
+        return;
+    }
     let n = st.filtered.n_items();
     let all_ticked = (0..n).filter_map(|i| st.filtered.item(i)).all(|o| {
         let it = item(&o);
@@ -207,14 +217,43 @@ fn picked(st: &State) -> Vec<Package> {
     out
 }
 
-fn update_bar(st: &Rc<State>) {
+/// Whether every app the grid shows now that can be ticked is ticked.
+fn all_shown_ticked(st: &State) -> bool {
+    let keys = st.selection.keys.borrow();
+    let mut any = false;
+    for o in (0..st.filtered.n_items()).filter_map(|i| st.filtered.item(i)) {
+        let it = item(&o);
+        if it.p().blocked.is_none() {
+            any = true;
+            if !keys.contains(&key(it.p())) {
+                return false;
+            }
+        }
+    }
+    any
+}
+
+/// Ticked apps the grid doesn't show now (another category, or hidden by the search).
+fn hidden_ticked(st: &State) -> usize {
+    let shown: HashSet<String> =
+        (0..st.filtered.n_items()).filter_map(|i| st.filtered.item(i)).map(|o| key(item(&o).p())).collect();
+    st.selection.keys.borrow().iter().filter(|k| !shown.contains(*k)).count()
+}
+
+pub(crate) fn update_bar(st: &Rc<State>) {
     let pkgs = picked(st);
     let n = st.selection.count();
     let size: u64 = pkgs.iter().map(|p| p.size).sum();
-    let mut text = if n == 0 { "Tick the apps you want to remove".to_string() } else { format!("{n} selected") };
+    let mut text = if n == 0 { "Tick the apps you want to uninstall".to_string() } else { format!("{n} selected") };
     if size > 0 {
         text.push_str(&format!(" · {}", glib::format_size(size)));
     }
+    // ticks survive changing category or searching; say so, so nothing goes unseen
+    let hidden = hidden_ticked(st);
+    if hidden > 0 {
+        text.push_str(&format!(" ({hidden} not shown here)"));
+    }
+    st.select_all.set_label(if all_shown_ticked(st) { "Select none" } else { "Select all" });
     let before = st.sel_label.text();
     if before != text && st.selection.on.get() {
         if n > 0 {
@@ -224,6 +263,9 @@ fn update_bar(st: &Rc<State>) {
         }
     }
     st.sel_label.set_text(&text);
+    if remove::checking(&st.sel_remove) {
+        return;
+    }
     st.sel_remove.set_sensitive(n > 0);
     st.sel_remove.set_label(&match n {
         0 | 1 => "Uninstall".to_string(),

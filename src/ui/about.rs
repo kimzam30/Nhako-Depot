@@ -97,11 +97,8 @@ pub fn install(st: &Rc<State>) {
     });
     action(st, "report", |st| open(st, &format!("{REPO}/issues")));
     // the selection bar belongs to the app grid, not the Updates page
-    action(st, "select", |st| {
-        if !st.on_updates() {
-            super::select::set_mode(st, true)
-        }
-    });
+    // turned off while the Updates page shows (see the sidebar's row handler)
+    action(st, "select", |st| super::select::set_mode(st, true));
     action(st, "quit", |st| st.win.close());
     action(st, "refresh", super::refresh_view);
     if let Some(app) = st.win.application() {
@@ -111,8 +108,14 @@ pub fn install(st: &Rc<State>) {
 }
 
 fn open(st: &State, url: &str) {
-    let st_win = st.win.clone();
-    gtk::UriLauncher::new(url).launch(Some(&st_win), None::<&gio::Cancellable>, |_| {});
+    let (win, toasts) = (st.win.clone(), st.toasts.clone());
+    let url = url.to_string();
+    gtk::UriLauncher::new(&url).launch(Some(&win), None::<&gio::Cancellable>, move |r| {
+        // no browser set up: say so, and where to go, instead of doing nothing
+        if r.is_err() {
+            toasts.add_toast(adw::Toast::new(&format!("Couldn't open a web browser. The page is {url}")));
+        }
+    });
 }
 
 fn privacy(st: &Rc<State>) {

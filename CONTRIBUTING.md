@@ -70,6 +70,12 @@ says when the password was accepted) and `operation::pk_reporter()` for PackageK
 `Operation::finish()` and a result that says, in one plain sentence, what happened. Map new error
 messages to plain language in `system::plain()`.
 
+Commands that need the administrator password run through `depot-helper` (`src/bin/depot-helper.rs`),
+which the `.deb` and `.rpm` install with a polkit action (`data/dev.kimzam.Depot.policy`). It runs
+only the command shapes `depot_core::helper::check()` lists, so a new root command needs a line
+there and a test. Installs from source (`install.sh`) can't add a polkit action without root, so
+they fall back to plain `pkexec`.
+
 ## Accessibility
 
 - Give every icon-only button a spoken name with

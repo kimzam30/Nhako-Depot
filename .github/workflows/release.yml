@@ -6,6 +6,7 @@ on:
   push:
     tags: ["v*"]
 
+# only publishing the release needs write access; actions are pinned to a commit
 permissions:
   contents: write
 
@@ -17,13 +18,13 @@ jobs:
     # Ubuntu 24.04's GTK, libadwaita and glibc set the oldest systems the packages run on
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install GTK 4 and libadwaita
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev appstream desktop-file-utils
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Check the tag matches the version
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "depot"))')
@@ -43,7 +44,7 @@ jobs:
           [ "$(printf '%s\n2.39\n' "$need" | sort -V | tail -1)" = 2.39 ]
       - name: Build the .deb and .rpm
         run: |
-          cargo install --locked cargo-deb cargo-generate-rpm
+          cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
           cargo deb --no-build
           cargo generate-rpm
       - name: Write the release notes
