@@ -39,6 +39,7 @@ const SHORTCUTS: &str = r#"<interface>
             <property name="title">General</property>
             <child><object class="GtkShortcutsShortcut"><property name="title">Search</property><property name="accelerator">&lt;Control&gt;f</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Refresh</property><property name="accelerator">F5 &lt;Control&gt;r</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Install an app from a file</property><property name="accelerator">&lt;Control&gt;o</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Go back</property><property name="accelerator">Escape</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Keyboard shortcuts</property><property name="accelerator">&lt;Control&gt;question</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Quit</property><property name="accelerator">&lt;Control&gt;q</property></object></child>
@@ -61,6 +62,7 @@ const SHORTCUTS: &str = r#"<interface>
 pub fn menu() -> gio::Menu {
     let m = gio::Menu::new();
     let top = gio::Menu::new();
+    top.append(Some("Install from File…"), Some("win.install"));
     top.append(Some("Refresh"), Some("win.refresh"));
     top.append(Some("Select Apps"), Some("win.select"));
     m.append_section(None, &top);
@@ -100,10 +102,12 @@ pub fn install(st: &Rc<State>) {
     // turned off while the Updates page shows (see the sidebar's row handler)
     action(st, "select", |st| super::select::set_mode(st, true));
     action(st, "quit", |st| st.win.close());
+    action(st, "install", super::install::pick);
     action(st, "refresh", super::refresh_view);
     if let Some(app) = st.win.application() {
         app.set_accels_for_action("win.shortcuts", &["<Control>question"]);
         app.set_accels_for_action("win.quit", &["<Control>q"]);
+        app.set_accels_for_action("win.install", &["<Control>o"]);
     }
 }
 

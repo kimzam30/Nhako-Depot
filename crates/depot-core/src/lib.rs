@@ -7,6 +7,7 @@ pub mod desktop;
 pub mod exec;
 pub(crate) mod group;
 pub mod helper;
+pub mod integrate;
 pub mod inventory;
 pub mod model;
 pub(crate) mod owners;
@@ -14,6 +15,6 @@ pub mod remove;
 pub mod updates;
 pub(crate) mod xdg;
 
-pub use inventory::{Env, Inventory, home, scan};
+pub use inventory::{Env, Inventory, home, scan, xdg_dir};
 pub use model::{Kind, Package, Role};
 pub use updates::Update;

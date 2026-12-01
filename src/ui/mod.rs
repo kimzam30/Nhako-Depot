@@ -2,6 +2,7 @@
 
 mod about;
 mod detail;
+mod install;
 pub mod operation;
 mod remove;
 mod select;
@@ -385,6 +386,13 @@ pub fn activate(app: &adw::Application) {
     toggle.update_property(&[gtk::accessible::Property::Label("Show categories")]);
     toggle.bind_property("active", &split, "show-sidebar").bidirectional().build();
     hb.pack_start(&toggle);
+    let add = gtk::Button::builder()
+        .icon_name("list-add-symbolic")
+        .tooltip_text("Install an app from a downloaded file (Ctrl+O)")
+        .action_name("win.install")
+        .build();
+    add.update_property(&[gtk::accessible::Property::Label("Install from file")]);
+    hb.pack_start(&add);
     let search = gtk::SearchEntry::builder().placeholder_text("Search installed software").hexpand(true).build();
     hb.set_title_widget(Some(&adw::Clamp::builder().maximum_size(420).child(&search).build()));
     let menu = gtk::MenuButton::builder()
@@ -724,11 +732,28 @@ pub fn activate(app: &adw::Application) {
         });
     }
     shortcuts(&st, &win);
+    install::accept_drops(&st);
+    CURRENT.with(|c| *c.borrow_mut() = Rc::downgrade(&st));
 
     update_rows(&st);
     updates::tick_clock(&st);
     win.present();
     reload(&st);
+}
+
+thread_local! {
+    /// The window's state, for files handed to the app from outside after it started.
+    static CURRENT: RefCell<std::rc::Weak<State>> = const { RefCell::new(std::rc::Weak::new()) };
+}
+
+/// Files given on the command line or through "Open With": show the window, then offer to
+/// install them.
+pub fn open_files(app: &adw::Application, files: &[gio::File]) {
+    activate(app);
+    let paths: Vec<std::path::PathBuf> = files.iter().filter_map(|f| f.path()).collect();
+    if let Some(st) = CURRENT.with(|c| c.borrow().upgrade()) {
+        install::open_paths(&st, &paths);
+    }
 }
 
 /// Refresh the page that's showing: re-check updates, or re-read what's installed.

@@ -204,7 +204,7 @@ fn listing(lines: &[String]) -> gtk::ScrolledWindow {
 
 /// Where Depot remembers that the first-uninstall note was shown.
 fn notice_flag() -> std::path::PathBuf {
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(Into::into).unwrap_or_else(|| home().join(".config"));
+    let config = depot_core::xdg_dir("XDG_CONFIG_HOME").unwrap_or_else(|| home().join(".config"));
     config.join("depot/removal-notice-shown")
 }
 

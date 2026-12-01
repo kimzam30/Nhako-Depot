@@ -36,6 +36,11 @@ program of about 2 MB.
 - **Always says what's happening.** A progress window says when it's waiting for your password,
   when the password was accepted, when another app is busy installing, and exactly what worked
   and what didn't at the end, with a **Try again** button.
+- **Installs apps you downloaded.** Pick or drop an **AppImage**, **.tar.gz**, **.tar.xz**,
+  **.tar.bz2**, **.tar.zst** or **.zip** and Depot adds it to your app menu, with its own icon.
+  It looks inside without running anything, shows the file's checksum, and asks every time whether
+  to move the file into place or leave it where it is. Archives with files that would land outside
+  their folder are refused.
 - **Finds broken launchers**: menu entries left behind after their program was removed.
 - **Frees space from Flatpak.** Flatpak apps share big "runtimes" that stay behind when the apps
   that needed them are gone. **Advanced → Runtimes & bases** says how many no app uses any more and

@@ -3,8 +3,8 @@ mod system;
 mod ui;
 mod updates;
 
-use gtk::glib;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 
 pub const APP_ID: &str = "dev.kimzam.Depot";
 
@@ -16,7 +16,10 @@ const HELP: &str = "Usage: depot [OPTION]
   --simulate-update         Show what installing all system updates would touch (changes nothing)
   --unused-runtimes         Print the Flatpak runtimes no app needs any more as JSON (changes nothing)
   --version                 Print the version
-  --help                    Show this help";
+  --help                    Show this help
+
+  depot FILE                Open the window and offer to install FILE
+                            (an AppImage, .tar.gz, .tar.xz, .tar.bz2, .tar.zst or .zip)";
 
 fn print_json(v: &impl serde::Serialize) {
     match serde_json::to_string_pretty(v) {
@@ -103,8 +106,13 @@ fn main() -> glib::ExitCode {
     if let Some(code) = headless(&args) {
         return code;
     }
-    let app = adw::Application::builder().application_id(APP_ID).build();
+    // a file to install can be handed over even when Depot is already open: GTK passes it to
+    // the running copy
+    let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
     app.connect_activate(ui::activate);
-    // our own flags are handled above; don't let GTK reject them
-    app.run_with_args(args.get(..1).unwrap_or_default())
+    app.connect_open(|app, files, _| ui::open_files(app, files));
+    // our own flags are handled above; don't let GTK reject them. Plain arguments are files.
+    let files: Vec<String> =
+        args.iter().take(1).chain(args.iter().skip(1).filter(|a| !a.starts_with('-'))).cloned().collect();
+    app.run_with_args(&files)
 }
