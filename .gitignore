@@ -1,3 +1,4 @@
 /target
 *.swp
 /graphify-out
+__pycache__/
