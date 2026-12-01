@@ -33,6 +33,8 @@ pub struct View {
     page: adw::PreferencesPage,
     groups: RefCell<Vec<adw::PreferencesGroup>>,
     pub update_all: gtk::Button,
+    /// "Try again" on the page shown when the check failed.
+    pub retry: gtk::Button,
     pending: RefCell<Vec<Update>>,
     /// Updates the user unticked. Everything else is ticked, including updates found later.
     skipped: RefCell<HashSet<String>>,
@@ -77,7 +79,7 @@ impl View {
         let none = adw::StatusPage::builder()
             .icon_name("emblem-ok-symbolic")
             .title("Everything is up to date")
-            .description("Depot checks again when you open this page or press Refresh.")
+            .description("Depot checks again each time you open this page.")
             .build();
         none.add_css_class("op-pop");
         root.add_named(&none, Some("none"));
@@ -86,6 +88,11 @@ impl View {
             .title("Couldn't check for updates")
             .description("Check your internet connection, then try again.")
             .build();
+        // its own button: the header's Refresh is hidden on narrow screens
+        let retry = gtk::Button::builder().label("Try again").halign(gtk::Align::Center).build();
+        retry.add_css_class("pill");
+        retry.add_css_class("suggested-action");
+        offline.set_child(Some(&retry));
         root.add_named(&offline, Some("offline"));
         let page = adw::PreferencesPage::new();
         let note = gtk::Box::builder()
@@ -124,6 +131,7 @@ impl View {
             syncing: Cell::new(false),
             warnings: RefCell::new(Vec::new()),
             offline,
+            retry,
             checked_at: Cell::new(None),
             checking: Cell::new(false),
             installing: Cell::new(false),
@@ -233,10 +241,6 @@ fn update_button(st: &Rc<State>, list: Vec<Update>) -> gtk::Button {
     b
 }
 
-fn on_updates(st: &State) -> bool {
-    st.view.visible_child_name().as_deref() == Some("updates")
-}
-
 /// A tick box for `keys`, named `name` for screen readers; toggling it by hand ticks or unticks
 /// all of them.
 fn tick(st: &Rc<State>, keys: Vec<String>, name: &str) -> gtk::CheckButton {
@@ -250,7 +254,7 @@ fn tick(st: &Rc<State>, keys: Vec<String>, name: &str) -> gtk::CheckButton {
             return;
         }
         v.set_ticked(keys.iter().map(String::as_str), c.is_active());
-        v.sync_ticks(on_updates(&st));
+        v.sync_ticks(st.on_updates());
     });
     c
 }
@@ -287,7 +291,7 @@ fn render(st: &Rc<State>) {
             let all: Vec<String> = v.pending.borrow().iter().map(key).collect();
             let everything = v.skipped.borrow().is_empty();
             v.set_ticked(all.iter().map(String::as_str), !everything);
-            v.sync_ticks(on_updates(&st));
+            v.sync_ticks(st.on_updates());
         });
     }
 
@@ -408,7 +412,7 @@ fn render(st: &Rc<State>) {
     };
     v.root.set_visible_child_name(page);
     drop(pending);
-    v.sync_ticks(on_updates(st));
+    v.sync_ticks(st.on_updates());
 }
 
 fn checked_text(at: Option<Instant>) -> String {
@@ -465,7 +469,7 @@ pub fn check(st: &Rc<State>, refresh: bool) {
         v.checking.set(false);
         render(&st);
         super::update_counts(&st);
-        if on_updates(&st) {
+        if st.on_updates() {
             let n = v.pending.borrow().len();
             let said = if n == 0 {
                 "Everything is up to date".to_string()
@@ -613,7 +617,7 @@ fn set_installing(st: &State, on: bool) {
     let v = &st.updates;
     v.installing.set(on);
     v.page.set_sensitive(!on);
-    v.sync_ticks(on_updates(st));
+    v.sync_ticks(st.on_updates());
 }
 
 async fn confirm_removals(st: &State, removed: &[String]) -> bool {

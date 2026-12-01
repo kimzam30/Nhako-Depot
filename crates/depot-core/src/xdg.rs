@@ -18,7 +18,8 @@ pub fn app_dirs(home: &Path) -> Vec<PathBuf> {
     let data_home = var("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
     let mut roots = vec![data_home];
     let dirs = var("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    roots.extend(dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
+    // relative entries would be read from wherever Depot was started; the spec says to ignore them
+    roots.extend(dirs.split(':').map(PathBuf::from).filter(|d| d.is_absolute()));
     roots.extend([
         home.join(".local/share/flatpak/exports/share"),
         PathBuf::from("/var/lib/flatpak/exports/share"),

@@ -597,7 +597,13 @@ pub fn activate(app: &adw::Application) {
     // ---- signals
     {
         let st = st.clone();
-        filtered.connect_items_changed(move |_, _, _, _| update_stack(&st));
+        filtered.connect_items_changed(move |_, _, _, _| {
+            update_stack(&st);
+            // what's shown changed: "Select all"/"Select none" and the hidden-ticks count follow
+            if st.selection.on.get() {
+                select::update_bar(&st);
+            }
+        });
     }
     {
         let filter = filter.clone();
@@ -643,6 +649,10 @@ pub fn activate(app: &adw::Application) {
                 select::set_mode(&st, false);
             }
             st.view.set_visible_child_name(if on_updates { "updates" } else { "browse" });
+            // selecting is for the app lists; on the Updates page the menu item would do nothing
+            if let Some(a) = st.win.lookup_action("select").and_then(|a| a.downcast::<gio::SimpleAction>().ok()) {
+                a.set_enabled(!on_updates);
+            }
             for w in &st.browse_tools {
                 w.set_visible(!on_updates);
             }
@@ -677,11 +687,13 @@ pub fn activate(app: &adw::Application) {
         });
     }
     {
-        let st = st.clone();
-        st.clone().updates.update_all.connect_clicked(move |_| {
-            let picked = st.updates.selected();
-            updates::run(&st, picked);
+        let s = st.clone();
+        st.updates.update_all.connect_clicked(move |_| {
+            let picked = s.updates.selected();
+            updates::run(&s, picked);
         });
+        let s = st.clone();
+        st.updates.retry.connect_clicked(move |_| updates::check(&s, true));
     }
     {
         let st = st.clone();
@@ -704,7 +716,8 @@ pub fn activate(app: &adw::Application) {
                 drop(it);
                 if st.selection.on.get() {
                     select::toggle(&st, &p);
-                } else {
+                } else if st.nav.visible_page().is_some_and(|v| v == st.main_page) {
+                    // a quick double-click or a held Enter would otherwise open the page twice
                     detail::show(&st, p, others);
                 }
             }
@@ -720,6 +733,11 @@ pub fn activate(app: &adw::Application) {
 
 /// Refresh the page that's showing: re-check updates, or re-read what's installed.
 fn refresh_view(st: &Rc<State>) {
+    // Depot reads everything again by itself once the change is done
+    if operation::busy() {
+        st.toast("Depot will refresh when it's done.");
+        return;
+    }
     if st.on_updates() {
         updates::check(st, true);
     } else {
@@ -745,6 +763,10 @@ fn shortcuts(st: &Rc<State>, win: &adw::ApplicationWindow) {
         add(
             "<Control>f",
             Box::new(move || {
+                // the search box isn't there on the Updates page or an app's page
+                if !st.search.is_mapped() {
+                    return false;
+                }
                 st.search.grab_focus();
                 true
             }),

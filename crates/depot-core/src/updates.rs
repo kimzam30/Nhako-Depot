@@ -125,7 +125,9 @@ pub fn from_tool(kind: Kind, found: &[(String, String)], inv: &[Package]) -> Vec
 /// `1.9.2`). A pre-release (`2.0.0-rc.1`) is older than the release itself.
 pub fn newer(a: &str, b: &str) -> bool {
     let split = |v: &str| {
-        let (core, pre) = v.split_once(['-', '+']).map_or((v, None), |(c, p)| (c, Some(p.to_string())));
+        // `+build` metadata says nothing about which is newer
+        let v = v.split('+').next().unwrap_or(v);
+        let (core, pre) = v.split_once('-').map_or((v, None), |(c, p)| (c, Some(p.to_string())));
         let nums: Vec<u64> = core.split('.').map(|n| n.trim().parse().unwrap_or(0)).collect();
         (nums, pre)
     };
@@ -229,6 +231,8 @@ mod tests {
     #[test]
     fn version_order() {
         assert!(newer("1.10.0", "1.9.2"));
+        assert!(!newer("1.2.0+build5", "1.2.0"), "build metadata isn't a version");
+        assert!(newer("1.2.0", "1.2.0-beta+exp.sha.5114f85"));
         assert!(newer("2.0.0", "2.0.0-rc.1"));
         assert!(!newer("2.0.0-rc.1", "2.0.0"));
         assert!(!newer("1.0", "1.0.0"));

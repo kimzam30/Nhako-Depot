@@ -251,14 +251,43 @@ pub fn split_exec(exec: &str) -> Vec<String> {
         .filter_map(|a| match a.as_str() {
             "%%" => Some("%".to_string()),
             _ if a.len() == 2 && a.starts_with('%') => None,
-            _ => Some(a.replace("%%", "%")),
+            _ => Some(drop_field_codes(&a)),
         })
         .collect()
+}
+
+/// An argument with its field codes taken out (`--file=%f` → `--file=`) and `%%` made `%`.
+fn drop_field_codes(a: &str) -> String {
+    let mut out = String::with_capacity(a.len());
+    let mut chars = a.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('%') => out.push('%'),
+            Some(code) if "fFuUdDnNickvm".contains(code) => {}
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn field_codes_inside_arguments() {
+        assert_eq!(drop_field_codes("--file=%f"), "--file=");
+        assert_eq!(drop_field_codes("100%%"), "100%");
+        assert_eq!(drop_field_codes("50%x"), "50%x");
+    }
 
     #[test]
     fn locale_modifiers() {

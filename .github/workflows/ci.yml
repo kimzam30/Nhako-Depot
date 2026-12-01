@@ -5,6 +5,10 @@ on:
     branches: [main, dev]
   pull_request:
 
+# actions are pinned to a commit, so a moved tag can't change what runs here
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -12,13 +16,13 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install GTK 4 and libadwaita
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev appstream desktop-file-utils
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Check the app metadata
         run: |
           appstreamcli validate --no-net data/dev.kimzam.Depot.metainfo.xml
@@ -26,6 +30,11 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: cargo-audit
+      - name: Check dependencies for known security problems
+        run: cargo audit
       - run: cargo build --release --locked
       - name: Check the licence list is up to date
         run: ./scripts/third-party.py && git diff --exit-code data/third-party.txt

@@ -90,7 +90,8 @@ pub fn parse_outdated(v: &Value) -> Vec<(String, String)> {
         .filter_map(|(name, o)| {
             let latest = o.get("latest").and_then(Value::as_str)?;
             let current = o.get("current").and_then(Value::as_str).unwrap_or("");
-            (latest != current).then(|| (name.clone(), latest.to_string()))
+            // `latest` can be older than what's installed (a pre-release, or a dist-tag moved back)
+            (current.is_empty() || crate::updates::newer(latest, current)).then(|| (name.clone(), latest.to_string()))
         })
         .collect()
 }
@@ -124,6 +125,16 @@ mod tests {
             std::fs::write(root.join(name).join("package.json"), json).unwrap();
         }
         root
+    }
+
+    #[test]
+    fn outdated_never_offers_a_downgrade() {
+        let v: Value = serde_json::from_str(
+            r#"{"a":{"current":"2.0.0","latest":"1.9.0"},"b":{"current":"1.0.0","latest":"1.1.0"},"c":{"latest":"3.0.0"}}"#,
+        )
+        .unwrap();
+        let names: Vec<String> = parse_outdated(&v).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["b", "c"]);
     }
 
     #[test]

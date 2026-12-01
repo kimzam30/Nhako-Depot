@@ -24,7 +24,10 @@ refresh_menus() {
 
 if [ "${1:-}" = "--uninstall" ]; then
     rm -f "$BIN" "$APPS/$APP_ID.desktop" "$ICONS/scalable/apps/$APP_ID.svg" "$METAINFO/$APP_ID.metainfo.xml"
-    rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/depot" "${XDG_CONFIG_HOME:-$HOME/.config}/depot"
+    # under sudo, $HOME is root's: the user's own settings are theirs to keep
+    if [ "$(id -u)" != 0 ]; then
+        rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/depot" "${XDG_CONFIG_HOME:-$HOME/.config}/depot"
+    fi
     refresh_menus
     echo "Depot has been removed."
     exit 0
@@ -58,8 +61,14 @@ install -Dm644 "data/icons/hicolor/scalable/apps/$APP_ID.svg" "$ICONS/scalable/a
 # lets software centres such as GNOME Software show Depot's description and release notes
 install -Dm644 "data/$APP_ID.metainfo.xml" "$METAINFO/$APP_ID.metainfo.xml"
 mkdir -p "$APPS"
-# point the launcher at the installed file so it works even if ~/.local/bin isn't on PATH
-sed "s|^Exec=depot\$|Exec=$BIN|" "data/$APP_ID.desktop" > "$APPS/$APP_ID.desktop"
+# point the launcher at the installed file so it works even if ~/.local/bin isn't on PATH.
+# A path with spaces is quoted for the launcher; | & and \ are escaped for sed.
+case "$BIN" in
+    *" "*) EXEC="\"$BIN\"" ;;
+    *) EXEC="$BIN" ;;
+esac
+EXEC_SED=$(printf '%s' "$EXEC" | sed 's/[\\&|]/\\&/g')
+sed "s|^Exec=depot\$|Exec=$EXEC_SED|" "data/$APP_ID.desktop" > "$APPS/$APP_ID.desktop"
 refresh_menus
 
 echo

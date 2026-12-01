@@ -131,10 +131,17 @@ async fn brew_in_use(pkgs: &[Package]) -> Option<String> {
 /// Show a button as busy ("Checking…") until the returned guard is dropped.
 struct Busy(gtk::Button, Option<gtk::Widget>);
 
+const BUSY: &str = "depot-checking";
+
+/// Whether `b` is showing "Checking…" for an uninstall that hasn't been confirmed yet.
+pub fn checking(b: &gtk::Button) -> bool {
+    b.child().is_some_and(|c| c.widget_name() == BUSY)
+}
+
 impl Busy {
     fn new(b: &gtk::Button) -> Busy {
         let old = b.child();
-        let bx = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
+        let bx = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).name(BUSY).build();
         bx.append(&gtk::Spinner::builder().spinning(true).build());
         bx.append(&gtk::Label::new(Some("Checking…")));
         b.set_child(Some(&bx));
@@ -520,7 +527,7 @@ fn tool_uninstall(kind: Kind) -> Option<(Vec<String>, bool)> {
     match kind {
         Kind::Cargo => Some((args(&["cargo", "uninstall", "--"]), false)),
         Kind::Npm => Some((args(&["npm", "uninstall", "-g", "--"]), false)),
-        Kind::Pipx => Some((args(&["pipx", "uninstall"]), true)),
+        Kind::Pipx => Some((args(&["pipx", "uninstall", "--"]), true)),
         Kind::Brew => Some((args(&["brew", "uninstall", "--"]), false)),
         Kind::Nix => Some((args(&["nix", nix::FEATURES[0], nix::FEATURES[1], "profile", "remove"]), false)),
         Kind::Deb | Kind::Rpm | Kind::Pacman | Kind::Snap | Kind::Flatpak | Kind::AppImage | Kind::Manual => None,
@@ -908,8 +915,8 @@ mod tests {
             [
                 (vec![1, 3], "cargo uninstall -- ripgrep bat".to_string()),
                 (vec![4], "npm uninstall -g -- typescript".to_string()),
-                (vec![0], "pipx uninstall black".to_string()),
-                (vec![2], "pipx uninstall httpie".to_string()),
+                (vec![0], "pipx uninstall -- black".to_string()),
+                (vec![2], "pipx uninstall -- httpie".to_string()),
             ]
         );
     }
