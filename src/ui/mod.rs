@@ -547,6 +547,8 @@ pub fn activate(app: &adw::Application) {
     phone.add_setter(&sort_slot, "visible", Some(&false.to_value()));
     // Refresh is in the main menu too, and on F5 and Ctrl+R
     phone.add_setter(&refresh, "visible", Some(&false.to_value()));
+    // so is Install from File (Ctrl+O); without this the header doesn't fit a 360 px phone
+    phone.add_setter(&add, "visible", Some(&false.to_value()));
     win.add_breakpoint(narrow);
     win.add_breakpoint(phone);
 
@@ -649,8 +651,23 @@ pub fn activate(app: &adw::Application) {
     {
         let st = st.clone();
         let split = split.clone();
-        catlist.connect_row_selected(move |_, row| {
+        // the row last chosen, to go back to when the list changes it by itself
+        let chosen: Rc<RefCell<Option<gtk::ListBoxRow>>> = Rc::new(RefCell::new(None));
+        catlist.connect_row_selected(move |list, row| {
             let Some(row) = row else { return };
+            // when a narrow window folds the sidebar away, GTK moves the keyboard focus into it,
+            // and the list selects whatever gets the focus. Nobody can choose a row they can't
+            // see, so such a change is undone instead of switching pages behind the user's back
+            if split.is_collapsed() && !split.shows_sidebar() {
+                let prev = chosen.borrow().clone();
+                if let Some(prev) = prev
+                    && &prev != row
+                {
+                    list.select_row(Some(&prev));
+                    return;
+                }
+            }
+            *chosen.borrow_mut() = Some(row.clone());
             let Some(nav) = st.rows.iter().find(|r| &r.row == row).map(|r| r.nav) else { return };
             let on_updates = nav == Nav::Updates;
             if on_updates {
@@ -812,8 +829,11 @@ fn shortcuts(st: &Rc<State>, win: &adw::ApplicationWindow) {
         add(
             "<Control>a",
             Box::new(move || {
-                // in the search box, Ctrl+A selects its text as usual
-                if !st.selection.on.get() || st.search.has_focus() {
+                // in the search box, Ctrl+A selects its text as usual. The focus is on the text
+                // field inside the search box, never the box itself, so ask about either
+                let in_search = gtk::prelude::GtkWindowExt::focus(&st.win)
+                    .is_some_and(|f| f == *st.search.upcast_ref::<gtk::Widget>() || f.is_ancestor(&st.search));
+                if !st.selection.on.get() || in_search {
                     return false;
                 }
                 select::select_all(&st);

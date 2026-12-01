@@ -28,6 +28,19 @@ cargo run --release               # the app
 cargo run --release -- --list-only | less
 ```
 
+### Testing the real window
+
+`tests/gui/run.sh` drives Depot's window the way a person would, in a throwaway Ubuntu 24.04
+container (needs Docker; nothing touches your own system): it browses and searches, opens apps,
+uninstalls a real `.deb` through `depot-helper`, selects several apps and moves them to the Trash,
+installs a tarball and an AppImage, refuses a hostile archive, checks every button has a name a
+screen reader can say, and that the window fits a 360 px phone. `tests/gui/run.sh install` runs
+only the journeys with "install" in their name. Screenshots of failures land in
+`target/gui-tests/`. CI runs the same thing.
+
+The journeys find controls by their accessible role and name, so give every new control a name
+(see Accessibility below) and add a journey in `tests/gui/journeys.py` for any new screen or flow.
+
 ## Adding a new install type
 
 Matches on `Kind` have no catch-all arm on purpose: once you add the variant, the compiler lists

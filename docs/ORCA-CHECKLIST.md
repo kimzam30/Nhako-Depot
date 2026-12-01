@@ -81,6 +81,7 @@ or doesn't say at all.
 | Do | Should hear |
 | --- | --- |
 | Advanced → Runtimes & bases (if it offers a clean-up) | The banner's text when it appears: "1 shared runtime isn't used…" |
+| Main menu (F10), then the arrow keys | Each item's name: "Install from File…", "Refresh", "Select Apps"… (the automated tests found GTK gives these items no name over AT-SPI; check Orca still reads them) |
 | Main menu (F10): About Depot | The About window, and back with Escape |
 | Ctrl+? | The keyboard shortcuts window |
 
