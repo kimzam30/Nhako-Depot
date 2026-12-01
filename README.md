@@ -150,6 +150,7 @@ from your app menu by searching for **Depot**.
 ```sh
 cargo test -p depot-core   # the engine's tests; doesn't need GTK installed
 cargo run --release        # run the app
+tests/gui/run.sh           # drive the real window through every journey (needs Docker)
 ```
 
 `depot --help` lists commands that work without opening a window, handy for bug reports:

@@ -350,6 +350,21 @@ impl Operation {
             });
         }
         {
+            // closing the window from the desktop (its X, Alt+F4, the taskbar) while this works
+            // only tries to close this sheet, which refuses; say why instead of doing nothing
+            let w = Rc::downgrade(&op);
+            op.dialog.connect_close_attempt(move |_| {
+                if let Some(op) = w.upgrade()
+                    && op.working.get()
+                {
+                    let text = "Depot is still working. Closing it now could leave an app half removed or \
+                                half updated, so it stays open until this is done.";
+                    op.set_hint(text);
+                    op.announce(text);
+                }
+            });
+        }
+        {
             let w = Rc::downgrade(&op);
             op.dialog.connect_closed(move |_| {
                 if let Some(op) = w.upgrade() {

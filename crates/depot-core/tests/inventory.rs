@@ -855,7 +855,7 @@ fn install_a_zip() {
     let s = integrate::stage(&zip, &home).unwrap();
     assert_eq!(s.format, Format::Zip);
     let done = integrate::install(&s, Place::Move, "", &s.programs[0].clone(), &home).unwrap();
-    assert_eq!(done.title, "zed");
+    assert_eq!(done.title, "Zed");
     assert!(fs::metadata(&done.program).unwrap().permissions().mode() & 0o100 != 0);
 }
 

@@ -88,7 +88,15 @@ pub fn name_from_file(file: &Path) -> (String, String) {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lower = name.to_lowercase();
     let stem = ENDINGS.iter().find(|e| lower.ends_with(*e)).map_or(name.as_str(), |e| &name[..name.len() - e.len()]);
-    appimage::parse_name(stem)
+    let (title, version) = appimage::parse_name(stem);
+    // `firefox-128.tar.bz2` is Firefox in the app menu; a name with capitals of its own keeps them
+    let title = if title.chars().any(char::is_uppercase) {
+        title
+    } else {
+        let mut c = title.chars();
+        c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+    };
+    (title, version)
 }
 
 /// Everything known about a picked file, unpacked and ready to install.
@@ -876,7 +884,7 @@ mod tests {
     #[test]
     fn names_and_slugs() {
         assert_eq!(name_from_file(Path::new("/d/Obsidian-1.5.3.AppImage")), ("Obsidian".into(), "1.5.3".into()));
-        assert_eq!(name_from_file(Path::new("/d/firefox-128.0.tar.bz2")).0, "firefox");
+        assert_eq!(name_from_file(Path::new("/d/firefox-128.0.tar.bz2")).0, "Firefox");
         assert_eq!(name_from_file(Path::new("/d/Godot_v4.3-stable_linux.x86_64.zip")).0, "Godot");
         assert_eq!(slug("Foo Bar  2!"), "foo-bar-2");
         assert_eq!(slug("???"), "app");
