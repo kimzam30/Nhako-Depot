@@ -9,6 +9,8 @@ cargo build --release --locked
 docker build -q -t depot-gui-test:ubuntu24 tests/gui >/dev/null
 out="${DEPOT_GUI_OUT:-target/gui-tests}"
 mkdir -p "$out"
+# the container's test user may have another user id than the one running this (CI does)
+chmod a+rwx "$out"
 docker run --rm --network none \
     -v "$PWD/target/release:/opt/depot:ro" \
     -v "$PWD/tests/gui:/tests:ro" \
