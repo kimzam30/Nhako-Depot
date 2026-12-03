@@ -99,6 +99,18 @@
   </supports>
 
   <releases>
+    <release version="0.5.0" date="2026-12-03">
+      <description>
+        <ul>
+          <li>Install an app you downloaded: an AppImage, a .tar.gz, .tar.xz, .tar.bz2, .tar.zst or .zip file gets an icon and a place in your app menu, like any other app</li>
+          <li>Downloaded files are checked before anything is unpacked, and archives that try to write outside their folder are refused</li>
+          <li>Administrator commands run through a small helper that only allows removing and updating apps, and stops if a removal would take more with it than you were shown</li>
+          <li>Depot no longer closes in the middle of a change, and a stuck tool can't leave it spinning forever</li>
+          <li>Removing one hand-installed app never trashes the programs or icon themes beside it</li>
+          <li>Many smaller fixes to selecting apps, the Updates page and phone-sized screens</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-10-27">
       <description>
         <ul>
