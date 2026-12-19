@@ -207,7 +207,16 @@ def walk_all(nodes):
 
 # The main menu's items, in order. GTK's popover menu exposes no text for them over AT-SPI, so
 # they're found by position (see the Orca checklist).
-MENU = ["Install from File…", "Refresh", "Select Apps", "Keyboard Shortcuts", "Privacy", "Report a Problem", "About Depot"]
+MENU = [
+    "Install from File…",
+    "Refresh",
+    "Select Apps",
+    "Check for Depot Updates",
+    "Keyboard Shortcuts",
+    "Privacy",
+    "Report a Problem",
+    "About Depot",
+]
 
 
 def menu_items(timeout=10):
@@ -470,6 +479,9 @@ def j_select_and_trash():
         press("Uninstall 2 apps", "push button")
         see_text("Move", timeout=30)
         answer("Move to Trash")
+        see_text("2 apps were uninstalled", timeout=60)
+        if find_now("Done", "push button", last=True) is not None:
+            key("Return")
         gone("Alpha", "label", timeout=60)
         assert not (HOME / ".local/opt/alpha").exists() and not (HOME / ".local/opt/beta").exists()
         assert trash_has("alpha") and trash_has("beta"), "they went to the Trash"
@@ -629,11 +641,26 @@ def j_phone_width():
         d.close()
 
 
+def j_view_modes_and_credits():
+    d = Depot()
+    try:
+        for mode in ("List view", "Large grid", "Medium grid"):
+            press(mode, "toggle button")
+            find("Demo notes", "label")
+        window_action("win.about")
+        see_text("kimzam30")
+        press("Credits")
+        see_text("nhako.com")
+    finally:
+        d.close()
+
+
 JOURNEYS = [
     j_cli_flags,
     j_browse_and_search,
     j_detail_and_back,
     j_menu_dialogs,
+    j_view_modes_and_credits,
     j_select_and_trash,
     j_install_tarball_keep,
     j_install_appimage_move,

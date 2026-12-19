@@ -56,7 +56,7 @@
     <binary>depot</binary>
   </provides>
 
-  <url type="homepage">https://github.com/kimzam30/Nhako-Depot</url>
+  <url type="homepage">https://nhako.com</url>
   <url type="bugtracker">https://github.com/kimzam30/Nhako-Depot/issues</url>
   <url type="vcs-browser">https://github.com/kimzam30/Nhako-Depot</url>
   <url type="help">https://github.com/kimzam30/Nhako-Depot/blob/main/docs/GUIDE.md</url>
@@ -99,6 +99,17 @@
   </supports>
 
   <releases>
+    <release version="0.6.0" date="2026-12-19">
+      <description>
+        <ul>
+          <li>Switch between List, Medium Grid, and Large Grid views, saved across restarts</li>
+          <li>Upgraded loading screen and distinct Password Accepted and Password Rejected animations</li>
+          <li>1-click Depot auto-update with SHA256SUMS verification and a manual Check for Depot Updates menu item</li>
+          <li>Multi-distro packaging: Flatpak host-bridge, .flatpak, .AppImage, portable .tar.gz, and Arch AUR PKGBUILD</li>
+          <li>Drag-and-drop install overlay, faster scrolling with icon caching, and updated credits for kimzam30 and nhako.com</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-03">
       <description>
         <ul>

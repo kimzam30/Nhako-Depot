@@ -2,3 +2,4 @@
 *.swp
 /graphify-out
 __pycache__/
+/.cache/

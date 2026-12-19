@@ -3,6 +3,17 @@
 use adw::prelude::*;
 use depot_core::{Kind, Package, Role};
 use gtk::{gio, glib, pango};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+thread_local! {
+    static ICON_CACHE: RefCell<HashMap<(Option<String>, bool), gio::Icon>> = RefCell::new(HashMap::new());
+}
+
+/// Drop cached icon lookups (called on rescan so newly installed icons appear).
+pub fn clear_icon_cache() {
+    ICON_CACHE.with(|c| c.borrow_mut().clear());
+}
 
 pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
     let l = gtk::Label::builder().label(text).xalign(0.0).build();
@@ -95,8 +106,12 @@ pub fn gicon(p: &Package) -> gio::Icon {
 
 /// Icon from a launcher's `Icon=` value (theme name or file path), with a generic fallback.
 pub fn gicon_for(icon: Option<&str>, app: bool) -> gio::Icon {
+    let key = (icon.map(str::to_string), app);
+    if let Some(cached) = ICON_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return cached;
+    }
     let fallback = if app { "application-x-executable" } else { "package-x-generic" };
-    match icon {
+    let resolved: gio::Icon = match icon {
         Some(i) if i.starts_with('/') && std::path::Path::new(i).exists() => {
             gio::FileIcon::new(&gio::File::for_path(i)).upcast()
         }
@@ -113,7 +128,11 @@ pub fn gicon_for(icon: Option<&str>, app: bool) -> gio::Icon {
             gio::ThemedIcon::new(if found { name } else { fallback }).upcast()
         }
         _ => gio::ThemedIcon::new(fallback).upcast(),
-    }
+    };
+    ICON_CACHE.with(|c| {
+        c.borrow_mut().insert(key, resolved.clone());
+    });
+    resolved
 }
 
 pub fn size_text(n: u64) -> String {
@@ -127,7 +146,9 @@ pub fn card() -> gtk::Overlay {
     b.add_css_class("card");
     b.add_css_class("pkg-card");
     b.set_size_request(210, 190);
-    b.append(&gtk::Image::builder().pixel_size(64).halign(gtk::Align::Start).build());
+    let img = gtk::Image::builder().pixel_size(64).halign(gtk::Align::Start).build();
+    img.add_css_class("pkg-card-icon");
+    b.append(&img);
     let title = label("", &["heading"]);
     title.set_ellipsize(pango::EllipsizeMode::End);
     b.append(&title);
@@ -138,11 +159,41 @@ pub fn card() -> gtk::Overlay {
     summ.set_vexpand(true);
     b.append(&summ);
     b.append(&gtk::Box::new(gtk::Orientation::Horizontal, 8));
+    wrap_with_tick(b, 10, gtk::Align::Start)
+}
+
+/// A compact list row: icon, title + 1-line summary, and right-aligned badges + size,
+/// with the same selection tick overlay as [`card`].
+pub fn list_row() -> gtk::Overlay {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    b.add_css_class("card");
+    b.add_css_class("pkg-row");
+    b.append(&gtk::Image::builder().pixel_size(32).valign(gtk::Align::Center).build());
+    let text_col = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .valign(gtk::Align::Center)
+        .hexpand(true)
+        .spacing(2)
+        .build();
+    let title = label("", &["heading"]);
+    title.set_ellipsize(pango::EllipsizeMode::End);
+    text_col.append(&title);
+    let summ = label("", &["dim-label", "caption"]);
+    summ.set_ellipsize(pango::EllipsizeMode::End);
+    text_col.append(&summ);
+    b.append(&text_col);
+    b.append(
+        &gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).valign(gtk::Align::Center).build(),
+    );
+    wrap_with_tick(b, 0, gtk::Align::Center)
+}
+
+fn wrap_with_tick(b: gtk::Box, margin_top: i32, valign: gtk::Align) -> gtk::Overlay {
     let o = gtk::Overlay::builder().child(&b).build();
     let tick = gtk::CheckButton::builder()
         .halign(gtk::Align::End)
-        .valign(gtk::Align::Start)
-        .margin_top(10)
+        .valign(valign)
+        .margin_top(margin_top)
         .margin_end(10)
         .visible(false)
         // clicks go to the card, which toggles the selection
@@ -195,6 +246,30 @@ pub fn bind_card(card: &gtk::Overlay, p: &Package, others: &[&Package]) {
     img.set_from_gicon(&gicon(p));
     title.set_text(&p.title);
     summ.set_text(&p.summary);
+    fill_badges(&badges, p, others);
+}
+
+/// Fill a compact list row for `p`.
+pub fn bind_list_row(row: &gtk::Overlay, p: &Package, others: &[&Package]) {
+    let (row, _) = card_parts(row);
+    let img = row.first_child().and_downcast::<gtk::Image>().expect("icon");
+    let text_col = img.next_sibling().and_downcast::<gtk::Box>().expect("text_col");
+    let title = text_col.first_child().and_downcast::<gtk::Label>().expect("title");
+    let summ = title.next_sibling().and_downcast::<gtk::Label>().expect("summary");
+    let badges = text_col.next_sibling().and_downcast::<gtk::Box>().expect("badges");
+    img.set_from_gicon(&gicon(p));
+    title.set_text(&p.title);
+    summ.set_text(&p.summary);
+    fill_badges(&badges, p, others);
+}
+
+fn fill_badges(badges: &gtk::Box, p: &Package, others: &[&Package]) {
+    let other_kinds: Vec<&str> = others.iter().map(|o| o.kind.css()).collect();
+    let badge_key = format!("{}:{}:{}:{}:{}", p.kind.css(), p.size, p.broken, p.foreign, other_kinds.join(","));
+    if badges.widget_name().as_str() == badge_key {
+        return;
+    }
+    badges.set_widget_name(&badge_key);
     while let Some(c) = badges.first_child() {
         badges.remove(&c);
     }

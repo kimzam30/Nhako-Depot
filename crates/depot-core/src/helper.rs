@@ -31,10 +31,10 @@ impl Request {
             .find(|p| p.is_file())
     }
 
-    /// For apt: the same command as a dry run (`-s` in place of `-y`), whose output says what
-    /// would really be removed right now.
+    /// For apt removals: the same command as a dry run (`-s` in place of `-y`), whose output says
+    /// what would really be removed right now.
     pub fn simulation(&self) -> Option<Vec<String>> {
-        (self.program == "apt-get")
+        (self.program == "apt-get" && self.args.iter().any(|a| matches!(a.as_str(), "remove" | "purge")))
             .then(|| self.args.iter().map(|a| if a == "-y" { "-s".into() } else { a.clone() }).collect())
     }
 }
@@ -48,12 +48,43 @@ pub fn valid_name(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '_' | ':' | '@' | '~' | '-'))
 }
 
+/// A local `.deb` or `.rpm` file path for Depot itself, used only for self-upgrades.
+pub fn valid_depot_package(s: &str, ext: &str) -> bool {
+    if !s.starts_with('/') || s.len() > 512 || s.chars().any(char::is_control) {
+        return false;
+    }
+    let p = std::path::Path::new(s);
+    if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return false;
+    }
+    let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    (name.starts_with("depot_") || name.starts_with("depot-"))
+        && name.ends_with(ext)
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+}
+
 /// Check a command line against the few the helper runs. `argv` is everything after the
 /// helper's own name.
 pub fn check(argv: &[String]) -> Result<Request, String> {
     let a: Vec<&str> = argv.iter().map(String::as_str).collect();
     let dash = a.iter().position(|x| *x == "--").ok_or("The command has no package list.")?;
     let (head, names) = (&a[..dash], &a[dash + 1..]);
+    if let Some((program, ext)) = match head {
+        ["apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y"] => Some(("apt-get", ".deb")),
+        ["dnf", "install", "-y"] => Some(("dnf", ".rpm")),
+        _ => None,
+    } {
+        if names.len() != 1 || !valid_depot_package(names[0], ext) {
+            return Err("Depot's helper only installs a single verified Depot package.".into());
+        }
+        return Ok(Request {
+            program,
+            args: a[1..].iter().map(|s| s.to_string()).collect(),
+            names: names.iter().map(|s| s.to_string()).collect(),
+        });
+    }
     let program = match head {
         ["apt-get", "-o", "DPkg::Lock::Timeout=120", "remove" | "purge", "-y"] => "apt-get",
         ["pacman", "-R", "--noconfirm"] | ["pacman", "-R", "--noconfirm", "--nosave"] => "pacman",
@@ -102,6 +133,8 @@ mod tests {
         for ok in [
             "apt-get -o DPkg::Lock::Timeout=120 remove -y -- app libapp:amd64",
             "apt-get -o DPkg::Lock::Timeout=120 purge -y -- gtk+3",
+            "apt-get -o DPkg::Lock::Timeout=120 install -y -- /tmp/depot_0.6.0_amd64.deb",
+            "dnf install -y -- /tmp/depot-0.6.0-1.x86_64.rpm",
             "pacman -R --noconfirm --nosave -- foo bar",
             "snap remove --purge -- spotify",
             "snap refresh -- firefox",
@@ -111,6 +144,11 @@ mod tests {
         for bad in [
             "sh -c id",
             "apt-get install -y -- evil",
+            "apt-get -o DPkg::Lock::Timeout=120 install -y -- /tmp/evil.deb",
+            "apt-get -o DPkg::Lock::Timeout=120 install -y -- /tmp/../depot_0.6.0_amd64.deb",
+            "apt-get -o DPkg::Lock::Timeout=120 install -y -- /tmp/depot_0.6.0_amd64.deb /tmp/depot_0.6.1_amd64.deb",
+            "dnf install -y -- /tmp/depot_0.6.0_amd64.deb",
+            "dnf install -y -- evil",
             "apt-get -o DPkg::Pre-Invoke=sh remove -y -- app",
             "apt-get -o DPkg::Lock::Timeout=120 remove -y app",
             "apt-get -o DPkg::Lock::Timeout=120 remove -y --",
@@ -121,6 +159,8 @@ mod tests {
         ] {
             assert!(check(&v(bad)).is_err(), "{bad}");
         }
+        let inst = check(&v("apt-get -o DPkg::Lock::Timeout=120 install -y -- /tmp/depot_0.6.0_amd64.deb")).unwrap();
+        assert!(inst.simulation().is_none());
     }
 
     #[test]

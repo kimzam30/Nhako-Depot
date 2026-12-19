@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub enum Outcome {
     Done,
-    /// The password prompt was dismissed or refused, or the user pressed Cancel.
+    /// The password prompt was dismissed, or the user pressed Cancel.
     Cancelled,
+    /// The password was rejected or the user is not authorized.
+    AuthRejected,
     /// `summary` is one plain sentence; `details` is what the package manager said.
     Failed {
         summary: String,
@@ -104,6 +106,9 @@ pub async fn run(cmd: &[String], root: bool, cancel: &gio::Cancellable, on: impl
         return Outcome::failed("Nothing to run.");
     }
     let mut argv: Vec<String> = Vec::new();
+    if depot_core::command::in_flatpak() {
+        argv.extend(["flatpak-spawn".to_string(), "--host".to_string()]);
+    }
     if root && Path::new(depot_core::helper::PATH).is_file() {
         // installed from a package: the password unlocks only Depot's helper, which runs nothing
         // but the package-manager commands it knows (see `depot_core::helper`)
@@ -172,7 +177,8 @@ pub async fn run(cmd: &[String], root: bool, cancel: &gio::Cancellable, on: impl
         // pkexec: 126 = the prompt was dismissed, 127 = not authorised. Once the marker was
         // printed they come from the command itself (127 = program not found). With no password
         // helper running nobody was asked at all, which isn't the user's choice.
-        Some(126 | 127) if !authorized && !output.to_lowercase().contains("authentication agent") => Outcome::Cancelled,
+        Some(126) if !authorized && !output.to_lowercase().contains("authentication agent") => Outcome::Cancelled,
+        Some(127) if !authorized && !output.to_lowercase().contains("authentication agent") => Outcome::AuthRejected,
         Some(code) => {
             let details = tail(&output, 8);
             let details =

@@ -28,6 +28,7 @@ pub enum Ending {
     /// Some items worked and some didn't.
     Partial,
     Cancelled,
+    AuthRejected,
     Failed,
 }
 
@@ -155,6 +156,7 @@ impl Operation {
         phase.add_named(&spinner, Some("busy"));
         let lock = gtk::Image::builder().icon_name("dialog-password-symbolic").pixel_size(48).build();
         lock.add_css_class("op-pulse");
+        lock.add_css_class("op-auth-wait");
         phase.add_named(&lock, Some("password"));
         let wait = gtk::Image::builder().icon_name("preferences-system-time-symbolic").pixel_size(48).build();
         wait.add_css_class("op-pulse");
@@ -166,7 +168,10 @@ impl Operation {
         bx.append(&status);
 
         let ok = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
-        ok.append(&state_icon("emblem-ok-symbolic", "success", ""));
+        ok.add_css_class("op-auth-ok");
+        let ok_icon = state_icon("emblem-ok-symbolic", "success", "");
+        ok_icon.add_css_class("op-pop");
+        ok.append(&ok_icon);
         ok.append(&label("Password accepted", &["success", "caption-heading"]));
         let authorized = gtk::Revealer::builder()
             .child(&ok)
@@ -536,20 +541,20 @@ impl Operation {
         self.pulsing.set(false);
         self.cancellable(None);
         let p = &self.result;
-        let (icon, class) = match r.ending {
-            Ending::Success => ("emblem-ok-symbolic", "success"),
-            Ending::Partial => ("dialog-warning-symbolic", "warning"),
-            Ending::Cancelled => ("action-unavailable-symbolic", "dim-label"),
-            Ending::Failed => ("dialog-error-symbolic", "error"),
+        let (icon, class, anim) = match r.ending {
+            Ending::Success => ("emblem-ok-symbolic", "success", "op-pop"),
+            Ending::Partial => ("dialog-warning-symbolic", "warning", "op-pop"),
+            Ending::Cancelled => ("action-unavailable-symbolic", "dim-label", "op-pop"),
+            Ending::AuthRejected => ("dialog-password-symbolic", "error", "op-shake"),
+            Ending::Failed => ("dialog-error-symbolic", "error", "op-pop"),
         };
         p.icon.set_icon_name(Some(icon));
-        for c in ["success", "warning", "dim-label", "error"] {
+        for c in ["success", "warning", "dim-label", "error", "op-pop", "op-shake"] {
             p.icon.remove_css_class(c);
         }
         p.icon.add_css_class(class);
-        // replaying the class restarts the pop-in animation
-        p.icon.remove_css_class("op-pop");
-        p.icon.add_css_class("op-pop");
+        // replaying the class restarts the animation
+        p.icon.add_css_class(anim);
         p.heading.set_text(&r.heading);
         self.announce(&format!("{}. {}", r.heading, r.body));
         p.body.set_text(&r.body);
@@ -559,7 +564,7 @@ impl Operation {
         p.details.set_expanded(false);
         p.copy.set_label("Copy details");
         p.retry.set_visible(r.retry);
-        p.done.set_label(if r.ending == Ending::Cancelled { "Close" } else { "Done" });
+        p.done.set_label(if matches!(r.ending, Ending::Cancelled | Ending::AuthRejected) { "Close" } else { "Done" });
         self.pages.set_visible_child_name("result");
         self.dialog.set_can_close(true);
         if r.retry {
@@ -675,6 +680,7 @@ pub async fn run_steps<W>(
         let (state, note) = match &o {
             Outcome::Done => (ItemState::Done, done_note(&step.work)),
             Outcome::Cancelled => (ItemState::Skipped, "Cancelled"),
+            Outcome::AuthRejected => (ItemState::Failed, "Password rejected"),
             Outcome::Failed { .. } => (ItemState::Failed, "Failed"),
         };
         for &i in &step.items {
@@ -682,7 +688,7 @@ pub async fn run_steps<W>(
             op.item(i, state, note);
         }
         if !matches!(o, Outcome::Done) {
-            stopped |= matches!(o, Outcome::Cancelled);
+            stopped |= matches!(o, Outcome::Cancelled | Outcome::AuthRejected);
             ran.failures.push((step.items.clone(), o));
             ran.left.push(step);
         }

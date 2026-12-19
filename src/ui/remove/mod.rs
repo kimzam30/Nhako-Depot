@@ -1,6 +1,8 @@
 //! Uninstall flow for one app or several: check what would happen, confirm, run in the progress
 //! sheet, and say how it went.
 
+mod dialog;
+
 use super::operation::{self, Choice, Ending, Operation, Step};
 use super::{State, reload, select, widgets};
 use crate::packagekit;
@@ -10,8 +12,8 @@ use depot_core::backend::{brew, manual, nix};
 use depot_core::remove::{self as removal, RemovePlan};
 use depot_core::updates::pk_split;
 use depot_core::{Kind, Package};
+use dialog::{Choices, confirm, listing};
 use gtk::{gio, glib};
-use std::collections::BTreeMap;
 use std::process::Command;
 use std::rc::Rc;
 
@@ -178,263 +180,6 @@ fn start_with(st: &Rc<State>, pkgs: Vec<Package>, button: Option<&gtk::Button>, 
         }
         drop(busy);
         confirm(&st, Rc::new(pkgs), plan, prev.as_ref());
-    });
-}
-
-fn listing(lines: &[String]) -> gtk::ScrolledWindow {
-    // long paths wrap rather than run off the side of a phone
-    let l = gtk::Label::builder()
-        .label(lines.join("\n"))
-        .xalign(0.0)
-        .selectable(true)
-        .wrap(true)
-        .wrap_mode(gtk::pango::WrapMode::WordChar)
-        .build();
-    l.add_css_class("monospace");
-    let sc = gtk::ScrolledWindow::builder()
-        .child(&l)
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .min_content_height(40)
-        .max_content_height(160)
-        .propagate_natural_height(true)
-        .build();
-    sc.add_css_class("card");
-    sc
-}
-
-/// Where Depot remembers that the first-uninstall note was shown.
-fn notice_flag() -> std::path::PathBuf {
-    let config = depot_core::xdg_dir("XDG_CONFIG_HOME").unwrap_or_else(|| home().join(".config"));
-    config.join("depot/removal-notice-shown")
-}
-
-/// What the user chose in the confirmation.
-#[derive(Clone, Default)]
-struct Choices {
-    orphans: bool,
-    /// The user unticked "Also remove N packages", so "Try again" leaves it unticked.
-    orphans_unticked: bool,
-    purge: Vec<Kind>,
-    unused_runtimes: bool,
-}
-
-fn group_name(k: Kind) -> &'static str {
-    match k {
-        Kind::Deb | Kind::Rpm | Kind::Pacman => "System packages",
-        Kind::Snap => "Snaps",
-        Kind::Flatpak => "Flatpaks",
-        Kind::AppImage | Kind::Manual => "Moved to the Trash",
-        Kind::Cargo => "Cargo programs",
-        Kind::Npm => "npm packages",
-        Kind::Pipx => "pipx apps",
-        Kind::Brew => "Homebrew packages",
-        Kind::Nix => "Nix packages",
-    }
-}
-
-fn confirm(st: &Rc<State>, pkgs: Rc<Vec<Package>>, plan: RemovePlan, prev: Option<&Choices>) {
-    if let Some(reason) = &plan.blocked {
-        let heading = if pkgs.len() == 1 { "Can't uninstall" } else { "Can't uninstall these apps" };
-        let body = if pkgs.len() == 1 {
-            reason.clone()
-        } else {
-            format!("{reason}\n\nUntick those in your selection and try again.")
-        };
-        let d = adw::AlertDialog::builder().heading(heading).body(body).build();
-        d.add_response("close", "Close");
-        d.present(Some(&st.win));
-        return;
-    }
-    let single = pkgs.len() == 1;
-    let p = &pkgs[0];
-    let mplan = p.manual.clone().unwrap_or_default();
-    let full_manual = p.removes_program();
-    let extra = &plan.deps;
-    let heading = if !single {
-        format!("Uninstall {} apps?", pkgs.len())
-    } else {
-        match (p.kind, full_manual, p.broken) {
-            (Kind::Manual, _, true) => format!("Remove the leftover {} launcher?", p.title),
-            (Kind::Manual, false, _) => format!("Remove the {} launcher?", p.title),
-            _ => format!("Uninstall {}?", p.title),
-        }
-    };
-    let body = if !single {
-        "Here's everything that will change. Nothing happens until you press the button below.".to_string()
-    } else {
-        match p.kind {
-            Kind::Manual if p.broken => {
-                "The program it started is already gone. The launcher will be moved to the Trash.".to_string()
-            }
-            Kind::AppImage | Kind::Manual if full_manual => "These files will be moved to the Trash:".to_string(),
-            Kind::Manual => {
-                format!(
-                    "Only the launcher is moved to the Trash. The program itself ({}) is left untouched.",
-                    p.location
-                )
-            }
-            Kind::Snap | Kind::Flatpak => "This removes the app from your computer.".to_string(),
-            _ if extra.is_empty() => "This removes it from your computer.".to_string(),
-            _ => format!(
-                "This removes it from your computer, along with {} that need{} it:",
-                plural(extra.len(), "package", "packages"),
-                if extra.len() == 1 { "s" } else { "" }
-            ),
-        }
-    };
-    let d = adw::AlertDialog::builder().heading(heading).body(body).build();
-
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    if single {
-        let lines: Vec<String> = if p.kind.trashes() {
-            mplan.files.iter().map(|f| short(f)).collect()
-        } else {
-            let mut e = extra.clone();
-            e.sort();
-            e
-        };
-        if !lines.is_empty() && (!p.kind.trashes() || full_manual) {
-            content.append(&listing(&lines));
-        }
-    } else {
-        let mut by_group: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        for q in pkgs.iter() {
-            let mut line = q.title.clone();
-            if q.kind.trashes()
-                && let Some(m) = &q.manual
-            {
-                for f in &m.files {
-                    line.push_str(&format!("\n  {}", short(f)));
-                }
-            }
-            by_group.entry(group_name(q.kind)).or_default().push(line);
-        }
-        for (g, lines) in by_group {
-            content.append(&widgets::wrapped(&format!("{g} ({})", lines.len()), &["heading"]));
-            content.append(&listing(&lines));
-        }
-        if !extra.is_empty() {
-            content.append(&widgets::wrapped(
-                &format!("Also removed, because they need these apps ({})", extra.len()),
-                &["heading"],
-            ));
-            content.append(&listing(extra));
-        }
-    }
-    let orphans = &plan.orphans;
-    let clean = widgets::check(&format!(
-        "Also remove {} that nothing else needs any more",
-        plural(orphans.len(), "package", "packages")
-    ));
-    clean.set_active(!prev.is_some_and(|c| c.orphans_unticked));
-    clean.set_tooltip_text(Some("These were installed automatically for other software that is no longer here."));
-    if !orphans.is_empty() {
-        content.append(&clean);
-        content.append(&listing(orphans));
-    }
-
-    // one "also delete settings" box per kind that can do it; dnf has no way to delete settings files
-    let kinds: Vec<Kind> = {
-        // AppImages and manual installs share one "settings and data" box
-        let mut k: Vec<Kind> = pkgs.iter().map(|q| if q.kind.trashes() { Kind::Manual } else { q.kind }).collect();
-        k.sort_by_key(|k| k.css());
-        k.dedup();
-        k
-    };
-    let mut purges: Vec<(Kind, gtk::CheckButton)> = Vec::new();
-    for &k in &kinds {
-        let label = match k {
-            Kind::Snap => "Don't keep a backup snapshot of its data".to_string(),
-            // apt's purge removes the package's files in /etc, not anything in your home folder
-            Kind::Deb => "Also delete its system-wide settings files".to_string(),
-            Kind::Pacman => "Don't keep backups of system-wide settings files you changed".to_string(),
-            Kind::Flatpak => "Also delete its data and settings".to_string(),
-            Kind::Manual => {
-                let data: Vec<String> = pkgs
-                    .iter()
-                    .filter(|q| q.kind.trashes())
-                    .flat_map(|q| q.manual.iter().flat_map(|m| m.data.iter().map(|d| short(d))))
-                    .collect();
-                if data.is_empty() {
-                    continue;
-                }
-                format!("Also move its settings and data to the Trash ({})", data.join(", "))
-            }
-            // their own tools keep no settings to delete, or can't
-            Kind::Rpm | Kind::AppImage => continue,
-            Kind::Cargo | Kind::Npm | Kind::Pipx | Kind::Brew | Kind::Nix => continue,
-        };
-        let label = if single { label } else { label.replace("its ", "their ").replace(" of its", " of their") };
-        let c = widgets::check(&label);
-        c.set_active(prev.is_some_and(|p| p.purge.contains(&k)));
-        if !single {
-            c.set_tooltip_text(Some(&format!("For the {} in this list", group_name(k).to_lowercase())));
-        }
-        content.append(&c);
-        purges.push((k, c));
-    }
-    let unused = widgets::check("Also remove shared Flatpak runtimes that no app uses any more");
-    unused.set_tooltip_text(Some("Frees space. Apps that need a runtime again download it when they're installed."));
-    unused.set_active(prev.is_some_and(|c| c.unused_runtimes));
-    if kinds.contains(&Kind::Flatpak) {
-        content.append(&unused);
-    }
-    let flag = notice_flag();
-    if !flag.exists() {
-        content.append(&widgets::wrapped(
-            "Depot uses your system's own package manager. It always shows what will change before anything \
-             happens, and files you installed by hand go to the Trash so you can restore them.",
-            &["caption", "dim-label"],
-        ));
-    }
-    d.set_extra_child(Some(&content));
-    d.add_response("cancel", "Cancel");
-    let only_manual = kinds == [Kind::Manual];
-    let (deps_n, orphans_n, apps_n) = (extra.len(), orphans.len(), pkgs.len());
-    let native_single = single && p.kind.is_native();
-    let action = move |with_orphans: bool| {
-        let n = 1 + deps_n + if with_orphans { orphans_n } else { 0 };
-        if only_manual {
-            "Move to Trash".to_string()
-        } else if apps_n > 1 {
-            format!("Uninstall {apps_n} apps")
-        } else if native_single && n > 1 {
-            format!("Uninstall {n} packages")
-        } else {
-            "Uninstall".to_string()
-        }
-    };
-    d.add_response("remove", &action(clean.is_active()));
-    {
-        // weak: the box is inside the dialog, so a strong reference would keep the dialog alive forever
-        let d = d.downgrade();
-        clean.connect_toggled(move |c| {
-            if let Some(d) = d.upgrade() {
-                d.set_response_label("remove", &action(c.is_active()));
-            }
-        });
-    }
-    d.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
-    d.set_default_response(Some("cancel"));
-    d.set_close_response("cancel");
-    d.present(Some(&st.win));
-    let st = st.clone();
-    d.connect_response(None, move |_, r| {
-        if r != "remove" {
-            return;
-        }
-        if let Some(dir) = flag.parent() {
-            let _ = std::fs::create_dir_all(dir);
-            let _ = std::fs::write(&flag, "");
-        }
-        let choices = Choices {
-            // only the leftovers that were listed, and only if the box was shown and ticked
-            orphans: !plan.orphans.is_empty() && clean.is_active(),
-            orphans_unticked: !plan.orphans.is_empty() && !clean.is_active(),
-            purge: purges.iter().filter(|(_, c)| c.is_active()).map(|(k, _)| *k).collect(),
-            unused_runtimes: unused.is_active(),
-        };
-        run(&st, pkgs.clone(), plan.clone(), choices);
     });
 }
 
@@ -762,7 +507,7 @@ fn run_clean_up(st: &Rc<State>, runtimes: Rc<Vec<Package>>) {
             (Ending::Success, _) => "Unused runtimes were removed".into(),
             (Ending::Partial, n) => format!("{done} of {n} runtimes were removed"),
             (Ending::Failed, _) => "Couldn't remove the unused runtimes".into(),
-            (Ending::Cancelled, _) => r.heading,
+            (Ending::Cancelled | Ending::AuthRejected, _) => r.heading,
         };
         let changed = done > 0;
         let retry = op.finish(r).await == Choice::Retry;
@@ -787,6 +532,7 @@ fn result(pkgs: &[Package], removed: &[bool], failures: &[(Vec<usize>, Outcome)]
     let to_trash = pkgs.iter().zip(removed).any(|(p, r)| *r && p.kind.trashes());
     let restore = if to_trash { " You can restore what went to the Trash from the Trash." } else { "" };
     let cancelled = failures.iter().any(|(_, o)| matches!(o, Outcome::Cancelled));
+    let auth_rejected = failures.iter().any(|(_, o)| matches!(o, Outcome::AuthRejected));
     let summary = failures
         .iter()
         .find_map(|(_, o)| if let Outcome::Failed { summary, .. } = o { Some(summary.clone()) } else { None })
@@ -803,7 +549,8 @@ fn result(pkgs: &[Package], removed: &[bool], failures: &[(Vec<usize>, Outcome)]
         pkgs.iter().zip(removed).filter(|(_, r)| !**r).map(|(p, _)| p.title.as_str()).collect();
     // a step that covers no app itself (removing unused runtimes afterwards)
     let extra_failed = failures.iter().any(|(items, o)| items.is_empty() && matches!(o, Outcome::Failed { .. }));
-    let extra_cancelled = failures.iter().any(|(items, o)| items.is_empty() && matches!(o, Outcome::Cancelled));
+    let extra_cancelled =
+        failures.iter().any(|(items, o)| items.is_empty() && matches!(o, Outcome::Cancelled | Outcome::AuthRejected));
     let (ending, heading, body) = if done == n {
         let heading = match (n, pkgs[0].kind) {
             (1, k) if k.trashes() => format!("{} was moved to the Trash", pkgs[0].title),
@@ -819,6 +566,13 @@ fn result(pkgs: &[Package], removed: &[bool], failures: &[(Vec<usize>, Outcome)]
         // anything left undone stays on screen instead of closing by itself
         let ending = if extra_failed || extra_cancelled { Ending::Partial } else { Ending::Success };
         (ending, heading, body.trim().to_string())
+    } else if done == 0 && auth_rejected {
+        (
+            Ending::AuthRejected,
+            "Password rejected".to_string(),
+            "Your password wasn't accepted, or you don't have permission to make this change. Nothing has changed yet."
+                .to_string(),
+        )
     } else if done == 0 && cancelled {
         (
             Ending::Cancelled,
@@ -829,7 +583,13 @@ fn result(pkgs: &[Package], removed: &[bool], failures: &[(Vec<usize>, Outcome)]
         let heading = if n == 1 { format!("Couldn't uninstall {}", pkgs[0].title) } else { "Uninstall failed".into() };
         (Ending::Failed, heading, summary)
     } else {
-        let what = if cancelled { "You cancelled before the rest were removed." } else { summary.as_str() };
+        let what = if auth_rejected {
+            "The password wasn't accepted for the remaining items."
+        } else if cancelled {
+            "You cancelled before the rest were removed."
+        } else {
+            summary.as_str()
+        };
         (
             Ending::Partial,
             format!("{done} of {n} apps were removed"),
@@ -941,6 +701,8 @@ mod tests {
         assert!(all.ending == Ending::Success && all.heading == "2 apps were uninstalled");
         let none = result(&pkgs[..1], &[false], &[(vec![0], Outcome::Cancelled)]);
         assert!(none.ending == Ending::Cancelled);
+        let rejected = result(&pkgs[..1], &[false], &[(vec![0], Outcome::AuthRejected)]);
+        assert!(rejected.ending == Ending::AuthRejected && rejected.retry && rejected.heading == "Password rejected");
         // every app went, but the clean-up afterwards didn't: say so, with nothing to retry
         let cleanup = result(&pkgs, &[true, true], &[(vec![], Outcome::failed("flatpak: error"))]);
         assert!(cleanup.ending == Ending::Partial && !cleanup.retry);

@@ -1,4 +1,6 @@
 mod packagekit;
+mod self_update;
+mod settings;
 mod system;
 mod ui;
 mod updates;

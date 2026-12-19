@@ -589,26 +589,40 @@ fn result(n: usize, list: &[Update], done: usize, failures: &[Outcome]) -> opera
         .iter()
         .find_map(|o| if let Outcome::Failed { summary, .. } = o { Some(summary.clone()) } else { None });
     let cancelled = failures.iter().any(|o| matches!(o, Outcome::Cancelled));
-    let (ending, heading, body) = match (failures.is_empty(), done > 0, cancelled) {
-        (true, _, _) => (
+    let auth_rejected = failures.iter().any(|o| matches!(o, Outcome::AuthRejected));
+    let (ending, heading, body) = match (failures.is_empty(), done > 0, auth_rejected, cancelled) {
+        (true, _, _, _) => (
             Ending::Success,
             if n == 1 { format!("{} is up to date", list[0].title) } else { "Updates installed".into() },
             if n == 1 { String::new() } else { format!("All {n} updates were installed.") },
         ),
-        (false, false, true) => (
+        (false, false, true, _) => (
+            Ending::AuthRejected,
+            "Password rejected".into(),
+            "Your password wasn't accepted, or you don't have permission to install updates. Nothing has changed yet."
+                .into(),
+        ),
+        (false, true, true, _) => (
+            Ending::Partial,
+            "Stopped before the end".into(),
+            "Some updates were installed, then the password wasn't accepted for the rest.".into(),
+        ),
+        (false, false, false, true) => (
             Ending::Cancelled,
             "Nothing was changed".into(),
             "No updates were installed: the password wasn't entered, or it was cancelled.".into(),
         ),
-        (false, true, true) => (
+        (false, true, false, true) => (
             Ending::Partial,
             "Stopped before the end".into(),
             "Some updates were installed before you cancelled. The rest weren't started.".into(),
         ),
-        (false, true, false) => {
+        (false, true, false, false) => {
             (Ending::Partial, "Some updates couldn't be installed".into(), summary.unwrap_or_default())
         }
-        (false, false, false) => (Ending::Failed, "Updates couldn't be installed".into(), summary.unwrap_or_default()),
+        (false, false, false, false) => {
+            (Ending::Failed, "Updates couldn't be installed".into(), summary.unwrap_or_default())
+        }
     };
     operation::Result { ending, heading, body, details: details.join("\n\n"), retry: ending != Ending::Success }
 }

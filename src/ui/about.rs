@@ -9,13 +9,16 @@ use gtk::gio;
 use std::rc::Rc;
 
 const REPO: &str = "https://github.com/kimzam30/Nhako-Depot";
+const WEBSITE: &str = "https://nhako.com";
+const GITHUB_PROFILE: &str = "https://github.com/kimzam30";
 
 /// The AppStream metadata, whose newest release notes are also the About window's "What's New".
 const METAINFO: &str = include_str!("../../data/dev.kimzam.Depot.metainfo.xml");
 
 const PRIVACY: &str = "Depot has no accounts, no ads and no tracking, and it never sends anything about you \
 or your computer anywhere.\n\nTo check for updates, it asks the software sources your computer already uses \
-(through PackageKit, Snap and Flatpak), the same way the Software app does. Everything else Depot shows is \
+(through PackageKit, Snap and Flatpak), the same way the Software app does. It can also check GitHub Releases \
+for newer versions of Depot itself (which you can turn off in the menu). Everything else Depot shows is \
 read from your own computer and stays there.\n\nThe report file made by \"depot --list-only\" stays on your \
 computer unless you choose to share it. It lists app names and the folders they're installed in, which can \
 include your username.";
@@ -66,7 +69,14 @@ pub fn menu() -> gio::Menu {
     top.append(Some("Refresh"), Some("win.refresh"));
     top.append(Some("Select Apps"), Some("win.select"));
     m.append_section(None, &top);
+    let view = gio::Menu::new();
+    view.append(Some("List View"), Some("win.view-mode::list"));
+    view.append(Some("Medium Grid"), Some("win.view-mode::medium"));
+    view.append(Some("Large Grid"), Some("win.view-mode::large"));
+    m.append_section(Some("View"), &view);
     let help = gio::Menu::new();
+    help.append(Some("Check for Depot Updates"), Some("win.check-depot-update"));
+    help.append(Some("Auto-check Depot Updates"), Some("win.auto-update-check"));
     help.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
     help.append(Some("Privacy"), Some("win.privacy"));
     help.append(Some("Report a Problem"), Some("win.report"));
@@ -104,6 +114,50 @@ pub fn install(st: &Rc<State>) {
     action(st, "quit", |st| st.win.close());
     action(st, "install", super::install::pick);
     action(st, "refresh", super::refresh_view);
+    action(st, "check-depot-update", super::self_update::check_manual);
+    let auto_check = gio::SimpleAction::new_stateful(
+        "auto-update-check",
+        None,
+        &gtk::glib::Variant::from(st.settings.borrow().auto_check_updates),
+    );
+    {
+        let st2 = Rc::downgrade(st);
+        auto_check.connect_activate(move |a, _| {
+            let Some(st) = st2.upgrade() else { return };
+            let next = {
+                let mut s = st.settings.borrow_mut();
+                s.auto_check_updates = !s.auto_check_updates;
+                s.save();
+                s.auto_check_updates
+            };
+            a.set_state(&gtk::glib::Variant::from(next));
+        });
+    }
+    st.win.add_action(&auto_check);
+    let initial_mode = match st.settings.borrow().view_mode {
+        crate::settings::ViewMode::List => "list",
+        crate::settings::ViewMode::Medium => "medium",
+        crate::settings::ViewMode::Large => "large",
+    };
+    let view_action = gio::SimpleAction::new_stateful(
+        "view-mode",
+        Some(gtk::glib::VariantTy::STRING),
+        &gtk::glib::Variant::from(initial_mode),
+    );
+    {
+        let st2 = Rc::downgrade(st);
+        view_action.connect_activate(move |_, param| {
+            let Some(st) = st2.upgrade() else { return };
+            let Some(val) = param.and_then(|v| v.str()) else { return };
+            let mode = match val {
+                "list" => crate::settings::ViewMode::List,
+                "large" => crate::settings::ViewMode::Large,
+                _ => crate::settings::ViewMode::Medium,
+            };
+            super::apply_view_mode(&st, mode);
+        });
+    }
+    st.win.add_action(&view_action);
     if let Some(app) = st.win.application() {
         app.set_accels_for_action("win.shortcuts", &["<Control>question"]);
         app.set_accels_for_action("win.quit", &["<Control>q"]);
@@ -178,18 +232,25 @@ fn about(st: &Rc<State>) {
         .developer_name("kimzam30")
         .version(env!("CARGO_PKG_VERSION"))
         .comments("See every app on your Linux computer in one place. Keep them up to date, and remove the ones you don't need.")
-        .website(REPO)
+        .website(WEBSITE)
         .issue_url(format!("{REPO}/issues"))
         .support_url(format!("{REPO}/blob/main/docs/GUIDE.md"))
         .copyright("© 2026 kimzam30")
         .license_type(gtk::License::Gpl30)
-        .developers(["kimzam30 https://github.com/kimzam30"])
+        .developers([format!("Code by kimzam30 {GITHUB_PROFILE}")])
         .artists(["kimzam30 (the penguin mascot)"])
         .debug_info(debug_info(st))
         .debug_info_filename("depot-debug-info.txt")
         .release_notes_version(version)
         .release_notes(&notes)
         .build();
+    d.add_link("GitHub", GITHUB_PROFILE);
+    d.add_link("nhako.com", WEBSITE);
+    d.add_link("Source Code", REPO);
+    d.add_credit_section(
+        Some("Credits"),
+        &[&format!("Code by kimzam30 {GITHUB_PROFILE}"), &format!("nhako.com {WEBSITE}")],
+    );
     // AdwAboutDialog asks for 360 px, and a dialog keeps 30 px of window on each side: on a
     // 360 px phone that pushed its right edge off the screen
     d.set_width_request(300);

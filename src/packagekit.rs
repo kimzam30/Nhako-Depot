@@ -54,11 +54,13 @@ pub struct PkError {
     pub details: String,
     /// The user dismissed the password prompt or cancelled.
     pub cancelled: bool,
+    /// The password was rejected or authorization failed.
+    pub auth_rejected: bool,
 }
 
 impl PkError {
     fn plain(details: impl Into<String>) -> Self {
-        PkError { code: 0, details: details.into(), cancelled: false }
+        PkError { code: 0, details: details.into(), cancelled: false, auth_rejected: false }
     }
 }
 
@@ -216,7 +218,7 @@ async fn events(
     let call = tx.call_future(method, Some(&args), gio::DBusCallFlags::NONE, -1).await;
     if let Err(e) = call {
         let refused = e.message().contains("RefusedByPolicy") || e.message().contains("NotAuthorized");
-        return Err(PkError { code: 0, details: e.message().to_string(), cancelled: refused });
+        return Err(PkError { code: 0, details: e.message().to_string(), cancelled: false, auth_rejected: refused });
     }
     let mut packages = Vec::new();
     let mut error: Option<(u32, String)> = None;
@@ -236,14 +238,15 @@ async fn events(
                     code: ERROR_CANNOT_GET_LOCK,
                     details: "Another software update took priority and stopped this one.".into(),
                     cancelled: false,
+                    auth_rejected: false,
                 });
             }
             Event::Lost => return Err(PkError::plain("PackageKit stopped unexpectedly while it was working.")),
             Event::Finished(exit) => {
                 let (code, details) = error.unwrap_or((0, "The package manager stopped without saying why.".into()));
-                let cancelled =
-                    exit == EXIT_CANCELLED || matches!(code, ERROR_NOT_AUTHORIZED | ERROR_TRANSACTION_CANCELLED);
-                return Err(PkError { code, details, cancelled });
+                let auth_rejected = exit != EXIT_CANCELLED && code == ERROR_NOT_AUTHORIZED;
+                let cancelled = exit == EXIT_CANCELLED || code == ERROR_TRANSACTION_CANCELLED;
+                return Err(PkError { code, details, cancelled, auth_rejected });
             }
         }
     }
@@ -308,6 +311,9 @@ pub async fn simulate_update(ids: &[String]) -> Result<Vec<PkPackage>, PkError> 
 impl PkError {
     /// This error as an [`Outcome`](crate::system::Outcome) the user can read.
     pub fn outcome(self) -> crate::system::Outcome {
+        if self.auth_rejected {
+            return crate::system::Outcome::AuthRejected;
+        }
         if self.cancelled {
             return crate::system::Outcome::Cancelled;
         }

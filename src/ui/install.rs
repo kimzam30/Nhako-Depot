@@ -59,11 +59,32 @@ pub fn pick(st: &Rc<State>) {
     });
 }
 
-/// Let files dropped on the window be installed.
-pub fn accept_drops(st: &Rc<State>) {
+/// Let files dropped on the window be installed, showing `overlay` while hovering.
+pub fn accept_drops(st: &Rc<State>, overlay: &gtk::Box) {
     let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    {
+        let ov = overlay.downgrade();
+        target.connect_enter(move |_, _, _| {
+            if let Some(ov) = ov.upgrade() {
+                ov.set_visible(true);
+            }
+            gdk::DragAction::COPY
+        });
+    }
+    {
+        let ov = overlay.downgrade();
+        target.connect_leave(move |_| {
+            if let Some(ov) = ov.upgrade() {
+                ov.set_visible(false);
+            }
+        });
+    }
     let w = Rc::downgrade(st);
+    let ov = overlay.downgrade();
     target.connect_drop(move |_, value, _, _| {
+        if let Some(ov) = ov.upgrade() {
+            ov.set_visible(false);
+        }
         let (Some(st), Ok(list)) = (w.upgrade(), value.get::<gdk::FileList>()) else { return false };
         match list.files().first().and_then(|f| f.path()) {
             Some(p) => {

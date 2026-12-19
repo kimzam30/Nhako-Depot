@@ -34,13 +34,17 @@ program of about 2 MB.
   Apps installed by hand are moved to the **Trash**, so you can undo. Depot never trashes your
   personal folders, even if a link points into them.
 - **Always says what's happening.** A progress window says when it's waiting for your password,
-  when the password was accepted, when another app is busy installing, and exactly what worked
-  and what didn't at the end, with a **Try again** button.
+  when the password was accepted or rejected, when another app is busy installing, and exactly what
+  worked and what didn't at the end, with a **Try again** button.
+- **Choose how apps are listed.** Switch between **List view**, **Medium grid**, and **Large grid**
+  from the header bar or main menu, and Depot remembers your choice.
+- **1-click updates for Depot itself.** When a new release is out, Depot shows an update banner
+  (and lets you check manually anytime), verifies the download with `SHA256SUMS`, and updates in place.
 - **Installs apps you downloaded.** Pick or drop an **AppImage**, **.tar.gz**, **.tar.xz**,
-  **.tar.bz2**, **.tar.zst** or **.zip** and Depot adds it to your app menu, with its own icon.
-  It looks inside without running anything, shows the file's checksum, and asks every time whether
-  to move the file into place or leave it where it is. Archives with files that would land outside
-  their folder are refused.
+  **.tar.bz2**, **.tar.zst** or **.zip** (with a live drag-and-drop overlay) and Depot adds it to
+  your app menu, with its own icon. It looks inside without running anything, shows the file's
+  checksum, and asks every time whether to move the file into place or leave it where it is. Archives
+  with files that would land outside their folder are refused.
 - **Finds broken launchers**: menu entries left behind after their program was removed.
 - **Frees space from Flatpak.** Flatpak apps share big "runtimes" that stay behind when the apps
   that needed them are gone. **Advanced → Runtimes & bases** says how many no app uses any more and
@@ -61,13 +65,18 @@ and Arch support is new, so please [report](docs/GUIDE.md#reporting-a-problem) a
 wrong there. On Fedora, updating and removing system packages goes through PackageKit, which Fedora
 includes.
 
-### Download it (Ubuntu, Zorin OS, Linux Mint, Debian, Fedora)
+### Download it (Ubuntu, Zorin OS, Linux Mint, Debian, Fedora, AppImage, Flatpak, Tarball)
 
 Open the [latest release](https://github.com/kimzam30/Nhako-Depot/releases/latest) and download
 the file for your system:
 
 - **`.deb`** for Ubuntu 24.04, Zorin OS 18, Linux Mint 22, Debian 13 or newer
 - **`.rpm`** for Fedora 40 or newer
+- **`.AppImage`** for any modern Linux desktop (make executable and run)
+- **`.flatpak`** bundle for any distro with Flatpak (`flatpak install ./Depot-*.flatpak`)
+- **`.tar.gz`** portable prebuilt archive (extract and run `./install.sh` to add Depot to your app menu)
+
+For Arch Linux, a `PKGBUILD` template is in [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD).
 
 Double-click the file to install it with your Software app, or install it from a terminal in your
 Downloads folder:
@@ -144,6 +153,12 @@ from your app menu by searching for **Depot**.
 - [x] Developer tools: pipx, cargo, npm, Homebrew, Nix (cargo and npm tested on a real system;
       pipx, Homebrew and Nix so far only against sample output from those tools)
 - [x] `.deb` and `.rpm` downloads on GitHub Releases
+- [x] In-app installer for downloaded AppImages, `.tar.*`, and `.zip` archives (`v0.5.0`)
+- [x] Dedicated Polkit root helper (`depot-helper`) and automated AT-SPI GUI test suite (`v0.5.0`)
+- [x] List, Medium Grid, and Large Grid views with saved preferences (`v0.6.0`)
+- [x] Upgraded loading screen and Password Accepted / Password Rejected animations (`v0.6.0`)
+- [x] 1-click Depot auto-update with `SHA256SUMS` verification (`v0.6.0`)
+- [x] `.AppImage`, `.flatpak` (with host-bridge), portable `.tar.gz`, and Arch `PKGBUILD` (`v0.6.0`)
 
 ## For developers
 
@@ -162,20 +177,24 @@ prints the version.
 
 | Path | What's there |
 | --- | --- |
-| `crates/depot-core` | Inventory engine with no GTK dependency: one backend per install type, launcher ownership, finding apps installed twice, update matching, removal planning, caching |
+| `crates/depot-core` | Inventory engine with no GTK dependency: backends, launcher ownership, deduplication, update matching, removal planning, `integrate/` archive installer, `helper` allowlist, caching |
 | `src/packagekit.rs` | Small async PackageKit client over D-Bus |
 | `src/updates.rs` | Checking every source for updates and installing them |
-| `src/system.rs` | Running package-manager commands (with pkexec when needed) |
-| `src/ui` | GTK 4 / libadwaita interface |
-| `src/ui/operation.rs` | The progress window every change runs in, from "waiting for your password" to the result |
-| `src/ui/select.rs` | Selection mode: tick several apps and uninstall them together |
-| `src/ui/about.rs` | Main menu, keyboard shortcuts, privacy, and the About window's legal notices |
+| `src/self_update.rs` | Checking GitHub Releases for Depot updates and verifying `SHA256SUMS` |
+| `src/settings.rs` | Persisted user preferences (`~/.config/depot/settings.json`) |
+| `src/system.rs` | Running package-manager commands (with pkexec or `flatpak-spawn --host` when needed) |
+| `src/ui` | GTK 4 / libadwaita interface (`loading.rs`, `sidebar.rs`, `remove/`, `operation.rs`, `self_update.rs`, `select.rs`, `about.rs`, etc.) |
+| `packaging/` | Builders and manifests for `.tar.gz`, `.AppImage`, `.flatpak`, and Arch AUR `PKGBUILD` |
 | `data/` | Stylesheet, launcher, icon, AppStream metadata, third-party licence list |
 | `docs/` | The beginner's guide, the privacy policy, the screen-reader checklist, screenshots and the logo |
 | `scripts/third-party.py` | Regenerates `data/third-party.txt` after dependencies change |
 
 Performance comes from reading package databases directly (no `dpkg-query` per package), loading
-all sources in parallel, and caching file-ownership lookups until the package database changes.
+all sources in parallel, caching icon and file-ownership lookups, and preparing search/sort keys off the UI thread.
+
+## Credits
+
+Code by **kimzam30**: [GitHub](https://github.com/kimzam30) · [nhako.com](https://nhako.com)
 
 ## Contributing
 

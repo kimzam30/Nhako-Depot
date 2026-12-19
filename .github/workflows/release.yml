@@ -1,12 +1,11 @@
 name: Release
 
-# Pushing a tag such as v0.4.0 checks the code, builds the .deb and .rpm, and publishes them on a
-# GitHub Release with the notes from the metainfo.
+# Pushing a tag such as v0.6.0 checks the code, builds .deb, .rpm, .AppImage, .tar.gz, and .flatpak,
+# generates SHA256SUMS, and publishes them on a GitHub Release with notes from the metainfo.
 on:
   push:
     tags: ["v*"]
 
-# only publishing the release needs write access; actions are pinned to a commit
 permissions:
   contents: write
 
@@ -14,13 +13,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  release:
-    # Ubuntu 24.04's GTK, libadwaita and glibc set the oldest systems the packages run on
+  packages:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Install GTK 4 and libadwaita
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev appstream desktop-file-utils
+      - name: Install GTK 4, libadwaita and packaging tools
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev appstream desktop-file-utils squashfs-tools libfuse2t64
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
@@ -42,11 +40,54 @@ jobs:
           need=$(objdump -T target/release/depot | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
           echo "needs glibc $need"
           [ "$(printf '%s\n2.39\n' "$need" | sort -V | tail -1)" = 2.39 ]
-      - name: Build the .deb and .rpm
+      - name: Build .deb, .rpm, .tar.gz, and .AppImage
         run: |
           cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
           cargo deb --no-build
           cargo generate-rpm
+          ./packaging/tarball/build-tarball.sh
+          ./packaging/appimage/build-appimage.sh
+      - name: Collect release artifacts
+        run: |
+          mkdir -p dist
+          cp target/debian/*.deb target/generate-rpm/*.rpm target/tarball/*.tar.gz target/appimage/*.AppImage dist/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-packages
+          path: dist/*
+
+  flatpak:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Install Flatpak builder and GNOME 47 SDK
+        run: |
+          sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//47 org.gnome.Sdk//47 org.freedesktop.Sdk.Extension.rust-stable//24.08
+      - name: Vendor Cargo dependencies for offline Flatpak build
+        run: |
+          mkdir -p .cargo
+          cargo vendor --locked > .cargo/config.toml
+      - name: Build Flatpak bundle
+        run: ./packaging/flatpak/build-flatpak.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-flatpak
+          path: target/flatpak/*.flatpak
+
+  publish:
+    needs: [packages, flatpak]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b975a6288b6c723485b5281f # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        run: (cd dist && sha256sum * > SHA256SUMS)
       - name: Write the release notes
         run: |
           python3 - <<'EOF' > notes.md
@@ -55,8 +96,8 @@ jobs:
           for li in release.iter("li"):
               print("- " + re.sub(r"\s+", " ", "".join(li.itertext())).strip())
           print()
-          print("**Install:** download the `.deb` (Ubuntu 24.04, Zorin OS 18, Linux Mint 22, Debian 13 or newer) "
-                "or the `.rpm` (Fedora 40 or newer) below and open it, or see the "
+          print("**Install:** download `.deb` (Ubuntu/Debian/Zorin/Mint), `.rpm` (Fedora), `.AppImage`, "
+                "`.flatpak`, or the portable `.tar.gz` below, or see the "
                 "[README](https://github.com/kimzam30/Nhako-Depot#install).")
           EOF
           cat notes.md
@@ -64,5 +105,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --title "Depot ${GITHUB_REF_NAME#v}" --notes-file notes.md \
-            target/debian/*.deb target/generate-rpm/*.rpm
+          gh release create "$GITHUB_REF_NAME" --title "Depot ${GITHUB_REF_NAME#v}" --notes-file notes.md dist/*

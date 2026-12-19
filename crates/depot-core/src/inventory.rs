@@ -61,6 +61,7 @@ impl Env {
     pub fn system() -> Self {
         let home = home();
         let cache = xdg_dir("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache"));
+        let host = crate::command::host_path;
         Env {
             app_dirs: xdg::app_dirs(&home),
             path: exec::search_path(&home),
@@ -70,23 +71,23 @@ impl Env {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .collect(),
-            dpkg_dir: "/var/lib/dpkg".into(),
-            apt_states: "/var/lib/apt/extended_states".into(),
-            pacman_dir: "/var/lib/pacman".into(),
-            pacman_conf: "/etc/pacman.conf".into(),
+            dpkg_dir: host("/var/lib/dpkg"),
+            apt_states: host("/var/lib/apt/extended_states"),
+            pacman_dir: host("/var/lib/pacman"),
+            pacman_conf: host("/etc/pacman.conf"),
             pacman_foreign: true,
-            rpm_db: ["/var/lib/rpm", "/usr/lib/sysimage/rpm"].into_iter().map(PathBuf::from).find(|d| d.is_dir()),
+            rpm_db: ["/var/lib/rpm", "/usr/lib/sysimage/rpm"].into_iter().map(host).find(|d| d.is_dir()),
             snap_socket: Some(snap::SOCKET.into()),
-            snap_desktop_dir: snap::DESKTOP_DIR.into(),
+            snap_desktop_dir: host(snap::DESKTOP_DIR),
             flatpak: true,
             flatpak_share: vec![
                 home.join(".local/share/flatpak/exports/share"),
-                "/var/lib/flatpak/exports/share".into(),
+                host("/var/lib/flatpak/exports/share"),
             ],
             cache_dir: Some(cache.join("depot")),
             cargo_home: Some(cargo::home_dir(&home)),
             dev_tools: true,
-            os_like: std::fs::read_to_string("/etc/os-release").map(|t| parse_os_like(&t)).unwrap_or_default(),
+            os_like: std::fs::read_to_string(host("/etc/os-release")).map(|t| parse_os_like(&t)).unwrap_or_default(),
             home,
         }
     }
