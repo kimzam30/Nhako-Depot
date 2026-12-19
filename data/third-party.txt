@@ -38,14 +38,14 @@ memchr 2.8.3: Unlicense OR MIT
 memoffset 0.9.1: MIT
 pango 0.22.9: MIT
 pango-sys 0.22.9: MIT
-pin-project-lite 0.2.17: Apache-2.0 OR MIT
+pin-project-lite 0.2.19: Apache-2.0 OR MIT
 proc-macro-crate 3.5.0: MIT OR Apache-2.0
 proc-macro2 1.0.107: MIT OR Apache-2.0
 quote 1.0.47: MIT OR Apache-2.0
-serde 1.0.229: MIT OR Apache-2.0
-serde_core 1.0.229: MIT OR Apache-2.0
-serde_derive 1.0.229: MIT OR Apache-2.0
-serde_json 1.0.154: MIT OR Apache-2.0
+serde 1.0.230: MIT OR Apache-2.0
+serde_core 1.0.230: MIT OR Apache-2.0
+serde_derive 1.0.230: MIT OR Apache-2.0
+serde_json 1.0.157: MIT OR Apache-2.0
 slab 0.4.12: MIT
 smallvec 1.16.3: MIT OR Apache-2.0
 syn 3.0.9: MIT OR Apache-2.0
